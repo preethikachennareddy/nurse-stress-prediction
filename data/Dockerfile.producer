@@ -1,6 +1,9 @@
+# Build context: repository root (see docker-compose.yml)
 FROM python:3.11-slim
 WORKDIR /app
-COPY producer.py /app/producer.py
-COPY requirements.txt /app/requirements.txt
+COPY data/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
+COPY data/replay.py data/producer.py /app/
+COPY schemas /schemas
+ENV PYTHONUNBUFFERED=1
 CMD ["python", "/app/producer.py"]

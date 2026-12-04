@@ -1,0 +1,8 @@
+# Training / evaluation (python -m stress_ml.train)
+numpy>=1.26
+pandas>=2.1
+scikit-learn>=1.4
+lightgbm==4.6.0
+torch>=2.2
+matplotlib>=3.8
+kagglehub>=0.3   # only needed if you don't pass --data

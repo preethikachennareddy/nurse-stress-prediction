@@ -37,31 +37,22 @@ class LatencyMonitor:
         
     def get_processing_latency(self) -> Optional[float]:
         """
-        Query InfluxDB to get the current processing latency.
-        Latency = current_time - latest_processed_event_time
+        Current end-to-end latency of the Flink job, as written by its InfluxDB sink.
         """
         try:
-            query = f"""
-            SELECT last("datetime") as last_processed
-            FROM "{self.config['influxdb']['measurement']}"
+            # The Flink job records end-to-end latency on every prediction it writes.
+            query = """
+            SELECT last("e2e_latency_ms") AS latency_ms
+            FROM "stress_predictions"
             WHERE time > now() - 10m
             """
             result = self.influx_client.query(query)
-            
-            if not result:
-                logger.warning("No recent data found in InfluxDB")
+            points = list(result.get_points()) if result else []
+            if not points or points[0].get('latency_ms') is None:
+                logger.warning("No recent Flink predictions found in InfluxDB")
                 return None
-            
-            points = list(result.get_points())
-            if not points:
-                return None
-                
-            last_processed_ts = points[0]['last_processed']
-            current_ts = time.time() * 1000  # Convert to milliseconds
-            
-            latency_ms = current_ts - last_processed_ts
-            latency_seconds = latency_ms / 1000.0
-            
+            latency_seconds = points[0]['latency_ms'] / 1000.0
+
             logger.info(f"Current processing latency: {latency_seconds:.2f}s")
             return latency_seconds
             

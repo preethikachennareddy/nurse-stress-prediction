@@ -1,24 +1,25 @@
+# Build context: repository root (the job jar bundles schemas/sensor_event.avsc).
+#
+# Stage 1 builds the shaded job jar. Stage 2 is the Flink runtime with the jar
+# in usrlib/, so the JobManager starts the job itself (application mode):
+# `docker compose up` needs no manual jar upload.
 
-FROM maven:3.9.2-eclipse-temurin-17
+FROM maven:3.9-eclipse-temurin-17 AS build
+WORKDIR /build
+COPY schemas ./schemas
+COPY flink-stress-data-processor/pom.xml ./flink-stress-data-processor/pom.xml
+RUN cd flink-stress-data-processor && mvn -q -B dependency:go-offline || true
+COPY flink-stress-data-processor/src ./flink-stress-data-processor/src
+RUN cd flink-stress-data-processor && mvn -q -B package -DskipTests
 
-ENV FLINK_HOST=jobmanager
-ENV FLINK_PORT=8081
-
-WORKDIR /app
-
-COPY pom.xml .
-COPY src ./src
-
-RUN mvn clean package
-
-ENV FLINK_VERSION=1.19.3
-RUN apt-get update && apt-get install -y curl tar \
-    && curl -L https://downloads.apache.org/flink/flink-$FLINK_VERSION/flink-$FLINK_VERSION-bin-scala_2.12.tgz -o /tmp/flink.tgz \
-    && tar -xzf /tmp/flink.tgz -C /opt/ \
-    && rm /tmp/flink.tgz
-ENV PATH=$PATH:/opt/flink-$FLINK_VERSION/bin
-
-COPY submit-job.sh /app/submit-job.sh
-RUN chmod +x /app/submit-job.sh
-
-CMD ["/app/submit-job.sh"]
+FROM flink:1.19.3-java17
+# Prometheus metrics reporter (ships in opt/ or plugins/ depending on the image build).
+RUN if [ ! -d /opt/flink/plugins/metrics-prometheus ]; then \
+      mkdir -p /opt/flink/plugins/metrics-prometheus && \
+      cp /opt/flink/opt/flink-metrics-prometheus-*.jar /opt/flink/plugins/metrics-prometheus/; \
+    fi \
+ && mkdir -p /opt/flink/checkpoints /opt/flink/usrlib \
+ && chown -R flink:flink /opt/flink/checkpoints /opt/flink/usrlib
+COPY --from=build --chown=flink:flink \
+     /build/flink-stress-data-processor/target/flink-stress-data-processor-1.0-SNAPSHOT.jar \
+     /opt/flink/usrlib/stress-job.jar

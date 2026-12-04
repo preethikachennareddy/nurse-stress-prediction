@@ -1,0 +1,10 @@
+.git
+.github
+**/__pycache__
+**/.pytest_cache
+**/target
+ml_model/.cache
+assets
+reports
+docs
+*.ipynb

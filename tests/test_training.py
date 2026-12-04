@@ -1,0 +1,33 @@
+"""End-to-end smoke test of the training pipeline on synthetic data."""
+import argparse
+import json
+
+import numpy as np
+
+from stress_ml import train
+from stress_ml.cnn import CNNClassifier, CNNConfig
+from stress_ml.features import FEATURE_NAMES
+
+
+def test_training_pipeline_exports_servable_model(tmp_path):
+    out, rep = tmp_path / "artifacts", tmp_path / "reports"
+    r = train.run(argparse.Namespace(
+        data=None, synthetic=True, windows=[30], deploy_window=None, folds=3, no_cnn=True, cnn_epochs=1,
+        row_sample=20_000, max_rows=None, seed=1, out=str(out), report_dir=str(rep),
+        cache_dir=str(tmp_path / "cache")))
+    md = json.loads((out / "metadata.json").read_text())
+    assert md["feature_names"] == list(FEATURE_NAMES)
+    assert md["window_seconds"] == 30 and md["model_version"].startswith("SYNTHETIC-")
+    assert abs(sum(md["reference"]["class_share"]) - 1) < 1e-9
+    assert (out / "model.txt").exists() and (rep / "model_report.md").exists()
+    # The random split must look better than the nurse split: that is the leakage we report.
+    assert r["row_level"]["random_split"]["macro_f1"] > r["row_level"]["nurse_split"]["macro_f1"]
+
+
+def test_cnn_learns_an_easy_signal():
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 3, 300)
+    x = rng.normal(0, 1, (300, 5, 40)).astype(np.float32)
+    x[:, 3, :] += y[:, None] * 2.0  # HR channel carries the label
+    m = CNNClassifier(CNNConfig(epochs=8, seed=0)).fit(x, y)
+    assert (m.predict(x) == y).mean() > 0.9

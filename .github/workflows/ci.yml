@@ -26,6 +26,8 @@ jobs:
           pip install -r api/requirements.txt -r ml_model/requirements.txt -r data/requirements.txt pytest
       - name: Tests
         run: pytest -q tests
+      - name: README results block matches reports/
+        run: python scripts/update_readme_results.py --check
       - name: Grafana dashboards are generated from code
         run: |
           python infra/grafana/build_dashboards.py
@@ -69,6 +71,13 @@ jobs:
       - name: Recovery result
         if: always()
         run: cat reports/checkpoint_recovery.json || true
+      - name: Upload recovery result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-recovery
+          path: reports/checkpoint_recovery.json
+          if-no-files-found: ignore
       - name: Logs on failure
         if: failure()
         run: |

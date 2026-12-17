@@ -1,0 +1,101 @@
+"""scripts/update_readme_results.py: the README results block is generated, never hand-typed."""
+import copy
+import importlib.util
+import json
+import os
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_spec = importlib.util.spec_from_file_location("update_readme_results",
+                                               os.path.join(ROOT, "scripts", "update_readme_results.py"))
+urr = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(urr)
+
+
+def _m(f1, bal, mean, std):
+    return {"macro_f1": f1, "accuracy": 0.5, "balanced_accuracy": bal,
+            "per_nurse_macro_f1_mean": mean, "per_nurse_macro_f1_std": std}
+
+
+RESULTS = {
+    "dataset": {"rows": 1000, "nurses": ["A", "B", "C"], "synthetic": False},
+    "cv": "leave-one-nurse-out",
+    "row_level": {"random_split": _m(0.9123, 0.9, 0.9, 0.0), "nurse_split": _m(0.4012, 0.4, 0.4, 0.1)},
+    "window_ablation": {"30": {"windows": 4321, **_m(0.5, 0.5, 0.5, 0.1)}},
+    "deploy_window_seconds": 30,
+    "models": {"lightgbm": _m(0.5111, 0.5222, 0.4333, 0.1444), "random_forest": _m(0.48, 0.49, 0.41, 0.12),
+               "majority_class": _m(0.2, 0.33, 0.2, 0.05), "cnn_1d": _m(0.45, 0.46, 0.40, 0.15)},
+    "importance": {"permutation_by_signal": {"EDA": 0.031, "HR": 0.012, "TEMP": 0.054, "ACC": -0.002}},
+    "model_version": "lgbm-w30-20261217-abcdef12",
+}
+RECOVERY = {
+    "checked_at": "2026-12-17T17:10:49+00:00", "window_seconds": 30, "valid_events_in_topic": 24621,
+    "windows_compared": 26, "events_in_compared_windows": 23119, "missing_windows": 0, "count_mismatches": 0,
+    "unexpected_windows": 0, "restored_checkpoint_id": 2, "taskmanager_down_seconds": 20,
+    "kill_to_restored_seconds": 29.1, "passed": True,
+    "source": {"kind": "github-actions", "run_id": 123, "commit": "9d839a6487a2",
+               "run_url": "https://github.com/o/r/actions/runs/123"},
+}
+
+
+def test_renders_every_number_from_the_sources():
+    block = urr.render(RESULTS, RECOVERY)
+    assert block.startswith(urr.START) and block.endswith(urr.END)
+    assert "| Random row split (the original setup, leaks near-duplicate rows) | 0.912 |" in block
+    assert "| Held-out nurses | 0.401 |" in block
+    assert "| LightGBM **(served)** | 0.511 | 0.522 | 0.433 ± 0.144 |" in block
+    assert "| 1D-CNN (PyTorch) | 0.450 | 0.460 | 0.400 ± 0.150 |" in block
+    assert "4,321 windows" in block and "Deployed window: **30 s**" in block
+    # Top 3 signals by permutation importance, in order; the 4th is left out.
+    assert "skin temperature 0.054, EDA (skin conductance) 0.031, heart rate 0.012." in block
+    assert "movement" not in block
+    assert "restored from checkpoint #2 29.1 s after the kill" in block
+    assert "26 windows / 23,119 events" in block and "0 missing, 0 mismatched, 0 unexpected" in block
+    assert "[CI run 123](https://github.com/o/r/actions/runs/123), commit `9d839a6`" in block
+    assert "TODO" not in block and "Synthetic" not in block
+
+
+def test_missing_sources_give_a_todo_not_numbers():
+    block = urr.render(None, None)
+    assert block.count("TODO") == 2
+    assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
+
+
+def test_synthetic_results_and_failed_recovery_are_flagged():
+    r = copy.deepcopy(RESULTS)
+    r["dataset"]["synthetic"] = True
+    c = {**RECOVERY, "passed": False, "missing_windows": 3, "source": {"kind": "local"}}
+    block = urr.render(r, c)
+    assert "**Synthetic data.**" in block
+    assert "**FAILED**" in block and "3 missing" in block and "local run, 2026-12-17" in block
+
+
+def test_check_fails_when_stale_and_passes_after_update(tmp_path, capsys):
+    readme = tmp_path / "README.md"
+    readme.write_text(f"# t\n\n{urr.START}\nold numbers\n{urr.END}\n\n## Rest\n")
+    res, rec = tmp_path / "results.json", tmp_path / "rec.json"
+    res.write_text(json.dumps(RESULTS))
+    rec.write_text(json.dumps(RECOVERY))
+    args = ["--readme", str(readme), "--results", str(res), "--recovery", str(rec)]
+    assert urr.main(["--check", *args]) == 1
+    assert "out of date" in capsys.readouterr().out
+    assert urr.main(args) == 0
+    text = readme.read_text()
+    assert "old numbers" not in text and "0.511" in text and text.endswith("\n\n## Rest\n")
+    assert urr.main(["--check", *args]) == 0
+    # A change in results.json makes the block stale again.
+    RESULTS2 = copy.deepcopy(RESULTS)
+    RESULTS2["models"]["lightgbm"]["macro_f1"] = 0.6
+    res.write_text(json.dumps(RESULTS2))
+    assert urr.main(["--check", *args]) == 1
+
+
+@pytest.mark.parametrize("text", ["no markers", f"{urr.START} {urr.START} {urr.END}", f"{urr.END} {urr.START}"])
+def test_rejects_malformed_markers(text):
+    with pytest.raises(ValueError):
+        urr.replace_block(text, "x")
+
+
+def test_repo_readme_is_up_to_date():
+    assert urr.main(["--check"]) == 0

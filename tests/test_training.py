@@ -22,6 +22,14 @@ def test_training_pipeline_exports_servable_model(tmp_path):
     assert (out / "model.txt").exists() and (rep / "model_report.md").exists()
     # The random split must look better than the nurse split: that is the leakage we report.
     assert r["row_level"]["random_split"]["macro_f1"] > r["row_level"]["nurse_split"]["macro_f1"]
+    # The README generator understands what training writes.
+    import importlib.util, os
+    spec = importlib.util.spec_from_file_location(
+        "urr", os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "update_readme_results.py"))
+    urr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(urr)
+    block = urr.render(json.loads((rep / "results.json").read_text()), None)
+    assert "LightGBM **(served)**" in block and "**Synthetic data.**" in block
 
 
 def test_cnn_learns_an_easy_signal():

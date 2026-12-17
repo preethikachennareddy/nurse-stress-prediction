@@ -114,6 +114,16 @@ def ground_truth(window_ms):
     return counts, max_ts, len(events)
 
 
+def run_source():
+    """Where this result came from, so the README can cite it (GitHub Actions sets these)."""
+    run_id, repo = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_REPOSITORY")
+    if not run_id or not repo:
+        return {"kind": "local"}
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return {"kind": "github-actions", "run_id": int(run_id), "commit": os.environ.get("GITHUB_SHA", ""),
+            "run_url": f"{server}/{repo}/actions/runs/{run_id}"}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--kill-seconds", type=int, default=20)
@@ -184,6 +194,7 @@ def main():
         "taskmanager_down_seconds": args.kill_seconds,
         "kill_to_restored_seconds": recovery_s,
         "passed": not missing and not wrong and not extra,
+        "source": run_source(),
     }
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w") as f:

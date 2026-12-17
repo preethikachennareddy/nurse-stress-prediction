@@ -35,7 +35,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, FLINK, KAFKA, compose, fail, get_json, influx, log, running_job,  # noqa: E402
+from common import (API, FLINK, KAFKA, compose, fail, get_json, influx, log, run_source, running_job,  # noqa: E402
                     wait_for)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -112,16 +112,6 @@ def ground_truth(window_ms):
     for nurse, ts in events:
         max_ts[nurse] = max(ts, max_ts.get(nurse, 0))
     return counts, max_ts, len(events)
-
-
-def run_source():
-    """Where this result came from, so the README can cite it (GitHub Actions sets these)."""
-    run_id, repo = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_REPOSITORY")
-    if not run_id or not repo:
-        return {"kind": "local"}
-    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
-    return {"kind": "github-actions", "run_id": int(run_id), "commit": os.environ.get("GITHUB_SHA", ""),
-            "run_url": f"{server}/{repo}/actions/runs/{run_id}"}
 
 
 def main():

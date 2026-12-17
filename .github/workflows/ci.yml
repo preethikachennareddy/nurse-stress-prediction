@@ -68,15 +68,17 @@ jobs:
         run: python scripts/integration_test.py
       - name: Checkpoint recovery test (kill TaskManager mid-stream)
         run: python scripts/checkpoint_recovery_test.py
-      - name: Recovery result
+      - name: Results
         if: always()
-        run: cat reports/checkpoint_recovery.json || true
-      - name: Upload recovery result
+        run: cat reports/e2e_latency.json reports/checkpoint_recovery.json || true
+      - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: checkpoint-recovery
-          path: reports/checkpoint_recovery.json
+          name: e2e-reports
+          path: |
+            reports/e2e_latency.json
+            reports/checkpoint_recovery.json
           if-no-files-found: ignore
       - name: Logs on failure
         if: failure()

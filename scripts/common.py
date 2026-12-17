@@ -1,5 +1,6 @@
 """Small helpers shared by the end-to-end scripts (stdlib + kafka-python + avro only)."""
 import json
+import os
 import subprocess
 import sys
 import time
@@ -71,3 +72,22 @@ def compose(*args):
 def fail(msg):
     print(f"\nFAIL: {msg}", file=sys.stderr, flush=True)
     sys.exit(1)
+
+
+def run_source():
+    """Where this result came from, so the README can cite it (GitHub Actions sets these)."""
+    run_id, repo = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_REPOSITORY")
+    if not run_id or not repo:
+        return {"kind": "local"}
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return {"kind": "github-actions", "run_id": int(run_id), "commit": _head_commit(),
+            "run_url": f"{server}/{repo}/actions/runs/{run_id}"}
+
+
+def _head_commit():
+    """On pull_request runs GITHUB_SHA is a temporary merge commit; report the PR head instead."""
+    try:
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
+            return json.load(fh)["pull_request"]["head"]["sha"]
+    except (KeyError, OSError, ValueError, TypeError):
+        return os.environ.get("GITHUB_SHA", "")

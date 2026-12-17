@@ -12,7 +12,7 @@ python scripts/checkpoint_recovery_test.py      # needs: pip install -r data/req
 ```
 
 The result is written to `reports/checkpoint_recovery.json`, with a `source` field naming the
-CI run and commit it came from. CI uploads it as the `checkpoint-recovery` artifact; the
+CI run and commit it came from. CI uploads it as the `e2e-reports` artifact; the
 committed copy feeds the recovery line in the README (`scripts/update_readme_results.py`).
 
 ## What the job does to survive a crash

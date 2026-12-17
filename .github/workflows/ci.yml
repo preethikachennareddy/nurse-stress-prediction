@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python tests (features, API, drift, producer, training)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r api/requirements.txt -r ml_model/requirements.txt -r data/requirements.txt pytest
+      - name: Tests
+        run: pytest -q tests
+      - name: Grafana dashboards are generated from code
+        run: |
+          python infra/grafana/build_dashboards.py
+          git diff --exit-code infra/grafana/dashboards
+
+  java:
+    name: Flink job (unit + mini-cluster tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: mvn verify
+        working-directory: flink-stress-data-processor
+        run: mvn -B -ntp verify
+
+  integration:
+    name: End-to-end (docker compose) + checkpoint recovery
+    needs: [python, java]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MALFORMED_RATE: "0.01"
+      LATE_RATE: "0"
+      REPLAY_SPEED: "4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r data/requirements.txt
+      - name: Start the stack (one command)
+        run: docker compose up -d --build
+      - name: Integration test
+        run: python scripts/integration_test.py
+      - name: Checkpoint recovery test (kill TaskManager mid-stream)
+        run: python scripts/checkpoint_recovery_test.py
+      - name: Recovery result
+        if: always()
+        run: cat reports/checkpoint_recovery.json || true
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --tail 200 jobmanager taskmanager stress-prediction-service csv-producer
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

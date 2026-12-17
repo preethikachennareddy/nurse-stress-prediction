@@ -1,163 +1,180 @@
+"""
+Replays recorded wearable data into Kafka at real-time speed (or faster).
+
+Environment variables
+---------------------
+KAFKA_BOOTSTRAP     broker list (default kafka:9092)
+TOPIC               target topic (default stress-topic)
+REPLAY_SPEED        1.0 = real time. 10 = ten times faster. Event times keep the
+                    original 32 Hz spacing either way, so windows stay valid.
+LOAD_MULTIPLIER     fan each recording out to N virtual nurses (6D-00 ... 6D-N)
+                    to load-test the pipeline without distorting the signals.
+MALFORMED_RATE      fraction of messages deliberately broken (DLQ demo).
+LATE_RATE           fraction of events held back LATE_DELAY_S seconds so they
+                    arrive after the watermark (late-data demo).
+MAX_EVENTS          stop after this many valid events (0 = unlimited). Used by
+                    the integration and checkpoint tests.
+PRODUCER_LOOP       restart the recordings when they end (default true).
+"""
+from __future__ import annotations
+
+import heapq
+import json
 import os
-import csv
+import random
+import socket
+import sys
 import time
 import zipfile
-from datetime import datetime, timedelta
-from io import BytesIO, TextIOWrapper
+from collections import Counter
+from datetime import datetime, timezone
+from io import TextIOWrapper
 
-import avro.schema
-import avro.io
-from kafka import KafkaProducer
-from kafka.admin import KafkaAdminClient
+import csv
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from replay import (MALFORMED_KINDS, SAMPLE_INTERVAL_S, encode_avro,  # noqa: E402
+                    events_from_rows, load_schema, make_malformed)
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 TOPIC = os.getenv("TOPIC", "stress-topic")
+ZIP_PATH = os.getenv("ZIP_PATH", "/data/workers.csv.zip")
+SCHEMA_PATH = os.getenv("SCHEMA_PATH", "/schemas/sensor_event.avsc")
+NURSE_FILES = os.getenv("NURSE_FILES", "6D.csv,BG.csv").split(",")
+REPLAY_SPEED = float(os.getenv("REPLAY_SPEED", "1.0"))
+LOAD_MULTIPLIER = int(os.getenv("LOAD_MULTIPLIER", "1"))
+MALFORMED_RATE = float(os.getenv("MALFORMED_RATE", "0.001"))
+LATE_RATE = float(os.getenv("LATE_RATE", "0.0005"))
+LATE_DELAY_S = float(os.getenv("LATE_DELAY_S", "60"))
+MAX_EVENTS = int(os.getenv("MAX_EVENTS", "0"))
+LOOP = os.getenv("PRODUCER_LOOP", "true").lower() == "true"
+SEED = int(os.getenv("SEED", "7"))
 
-ZIP_PATH = "/data/workers.csv.zip"
-# Sensor data generated every 3 ms
-EVENT_INTERVAL_MS = 3
-BATCH_INTERVAL_MS = 990
-EVENTS_PER_BATCH_PER_ID = BATCH_INTERVAL_MS // EVENT_INTERVAL_MS   # = 330
 
-SCHEMA_PATH = "/data/nurse_sensor_event.avsc"
-
-START_TIME = datetime.now()
+def log(**kv):
+    print(json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), **kv}), flush=True)
 
 
-# Connect to kafka
-def wait_for_bootstrap(bootstrap, timeout=3, retries=60):
-    import socket
+def wait_for_kafka(bootstrap: str, retries: int = 120) -> None:
     host, port = bootstrap.split(",")[0].split(":")
-    port = int(port)
-
     for attempt in range(retries):
         try:
-            with socket.create_connection((host, port), timeout=timeout):
-                print(f"Connected to Kafka at {host}:{port}")
+            with socket.create_connection((host, int(port)), timeout=3):
                 return
-        except Exception:
-            print(f"Waiting for Kafka at {host}:{port} (attempt {attempt+1})")
-            time.sleep(1.0)
-
-    raise RuntimeError(f"Could not connect to Kafka at {host}:{port}")
-
-# Check topic exists
-def ensure_topic_exists(topic_name):
-    admin_client = KafkaAdminClient(bootstrap_servers=BOOTSTRAP)
-    if topic_name not in admin_client.list_topics():
-        raise RuntimeError(f"Topic '{topic_name}' does not exist!")
-    print(f"Topic '{topic_name}' exists.")
+        except OSError:
+            log(msg="waiting for kafka", attempt=attempt + 1)
+            time.sleep(1)
+    raise RuntimeError(f"Kafka not reachable at {bootstrap}")
 
 
-wait_for_bootstrap(BOOTSTRAP)
-ensure_topic_exists(TOPIC)
-
-# Load AVRO schema
-schema = avro.schema.parse(open(SCHEMA_PATH, "r").read())
-
-producer = KafkaProducer(
-    bootstrap_servers=BOOTSTRAP,
-    value_serializer=lambda v: v
-)
-
-def encode_avro(record, schema):
-    bytes_writer = BytesIO()
-    encoder = avro.io.BinaryEncoder(bytes_writer)
-    writer = avro.io.DatumWriter(schema)
-    writer.write(record, encoder)
-    return bytes_writer.getvalue()
-
-
-
-# Read data from zip
-def open_csv_reader_from_zip(zip_path, filename):
-    """
-    Opens a CSV inside a ZIP file and returns a streaming DictReader.
-    """
-    zf = zipfile.ZipFile(zip_path, 'r')
-    if filename not in zf.namelist():
-        raise FileNotFoundError(f"{filename} not found inside {zip_path}")
-
-    raw = zf.open(filename, 'r')
-    text_stream = TextIOWrapper(raw, encoding='utf-8')
-    return zf, raw, csv.DictReader(text_stream)
-
-
-# Open both CSVs from ZIP:
-zip_6D, raw_6D, reader_6D = open_csv_reader_from_zip(ZIP_PATH, "6D.csv")
-zip_BG, raw_BG, reader_BG = open_csv_reader_from_zip(ZIP_PATH, "BG.csv")
-
-# Synthetic clocks
-time_6D = START_TIME
-time_BG = START_TIME
-
-TIME_STEP = timedelta(milliseconds=EVENT_INTERVAL_MS)
-
-# Get record in avro format
-def get_next_records(reader, curr_time, events_needed, device_id):
-    batch = []
-    for _ in range(events_needed):
-        try:
-            row = next(reader)
-        except StopIteration:
-            return batch, curr_time, True
-
-        ts_str = curr_time.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
-
-        avro_record = {
-            "X": float(row["X"]) if row["X"] else None,
-            "Y": float(row["Y"]) if row["Y"] else None,
-            "Z": float(row["Z"]) if row["Z"] else None,
-            "EDA": float(row["EDA"]) if row["EDA"] else None,
-            "HR": float(row["HR"]) if row["HR"] else None,
-            "TEMP": float(row["TEMP"]) if row["TEMP"] else None,
-            "id": device_id,
-            "datetime": ts_str
-        }
-
-        batch.append(avro_record)
-        curr_time += TIME_STEP
-
-    return batch, curr_time, False
-
-# Send records for each id
-def send_batches_forever():
-    global time_6D, time_BG, reader_6D, reader_BG
-
-    while True:
-        batch = []
-
-        recs_6D, time_6D, ended_6D = get_next_records(
-            reader_6D, time_6D, EVENTS_PER_BATCH_PER_ID, "6D"
-        )
-        batch.extend(recs_6D)
-
-        recs_BG, time_BG, ended_BG = get_next_records(
-            reader_BG, time_BG, EVENTS_PER_BATCH_PER_ID, "BG"
-        )
-        batch.extend(recs_BG)
-
-        for rec in batch:
-            payload = encode_avro(rec, schema)
-            key = rec["id"].encode("utf-8")
-            producer.send(TOPIC, key=key, value=payload)
-
-        producer.flush()
-
-        print(f"Sent batch: {len(batch)} events")
-
-        if ended_6D or ended_BG:
-            print("CSV exhausted. Exiting.")
+def wait_for_topic(topic: str, retries: int = 60) -> None:
+    from kafka import KafkaAdminClient
+    admin = KafkaAdminClient(bootstrap_servers=BOOTSTRAP)
+    for _ in range(retries):
+        if topic in admin.list_topics():
+            admin.close()
             return
+        time.sleep(1)
+    raise RuntimeError(f"Topic {topic} does not exist")
 
-        time.sleep(BATCH_INTERVAL_MS / 1000.0)
+
+def merged_stream(zf: zipfile.ZipFile, base_offset: float):
+    """Merge all nurse recordings into one stream ordered by event-time offset."""
+    streams = []
+    for name in NURSE_FILES:
+        nurse_id = name.replace(".csv", "")
+        reader = csv.DictReader(TextIOWrapper(zf.open(name), encoding="utf-8"))
+        streams.append(((ev.offset_s + base_offset, i, ev) for i, ev in
+                        enumerate(events_from_rows(reader, nurse_id))))
+    return heapq.merge(*streams, key=lambda t: t[0])
 
 
-send_batches_forever()
+def main() -> None:
+    from kafka import KafkaProducer
 
-# Close resources
-raw_6D.close()
-raw_BG.close()
-zip_6D.close()
-zip_BG.close()
+    rng = random.Random(SEED)
+    schema = load_schema(SCHEMA_PATH)
+    wait_for_kafka(BOOTSTRAP)
+    wait_for_topic(TOPIC)
+
+    producer = KafkaProducer(
+        bootstrap_servers=BOOTSTRAP,
+        acks="all",
+        linger_ms=20,
+        batch_size=64 * 1024,
+        compression_type="gzip",
+    )
+
+    run_start = datetime.now(timezone.utc)
+    wall_start = time.monotonic()
+    stats: Counter = Counter()
+    delayed: list[tuple[float, bytes, bytes]] = []  # (release_wall, key, payload)
+    last_log = time.monotonic()
+    base_offset = 0.0
+    last_offset = 0.0
+
+    log(msg="producer started", topic=TOPIC, speed=REPLAY_SPEED, multiplier=LOAD_MULTIPLIER,
+        malformed_rate=MALFORMED_RATE, late_rate=LATE_RATE, max_events=MAX_EVENTS)
+
+    zf = zipfile.ZipFile(ZIP_PATH)
+    while True:
+        for offset, _, ev in merged_stream(zf, base_offset):
+            last_offset = offset
+            # Pace: wait until this event is due in (scaled) wall-clock time.
+            while True:
+                due = (time.monotonic() - wall_start) * REPLAY_SPEED
+                if offset <= due:
+                    break
+                time.sleep(min(0.05, (offset - due) / REPLAY_SPEED))
+
+            ev.offset_s = offset
+            now = time.monotonic()
+            while delayed and delayed[0][0] <= now:
+                _, key, payload = heapq.heappop(delayed)
+                producer.send(TOPIC, key=key, value=payload)
+                stats["late_sent"] += 1
+
+            for k in range(LOAD_MULTIPLIER):
+                nurse_id = ev.nurse_id if LOAD_MULTIPLIER == 1 else f"{ev.nurse_id}-{k:02d}"
+                record = ev.to_record(run_start, nurse_id)
+                key = nurse_id.encode()
+                roll = rng.random()
+                if roll < MALFORMED_RATE:
+                    kind = rng.choice(MALFORMED_KINDS)
+                    producer.send(TOPIC, key=key, value=make_malformed(record, schema, kind, rng))
+                    stats[f"malformed_{kind}"] += 1
+                    continue
+                payload = encode_avro(record, schema)
+                if roll < MALFORMED_RATE + LATE_RATE:
+                    heapq.heappush(delayed, (now + LATE_DELAY_S, key, payload))
+                    stats["late_held"] += 1
+                else:
+                    producer.send(TOPIC, key=key, value=payload)
+                stats["valid"] += 1
+
+            if MAX_EVENTS and stats["valid"] >= MAX_EVENTS:
+                break
+            if now - last_log >= 10:
+                log(msg="progress", event_time_offset_s=round(offset, 1), **stats)
+                last_log = now
+
+        if MAX_EVENTS and stats["valid"] >= MAX_EVENTS:
+            break
+        if not LOOP:
+            break
+        base_offset = last_offset + SAMPLE_INTERVAL_S
+        log(msg="recordings exhausted, looping", **stats)
+
+    # Release anything still held back, then flush.
+    for _, key, payload in sorted(delayed):
+        producer.send(TOPIC, key=key, value=payload)
+        stats["late_sent"] += 1
+    producer.flush()
+    log(msg="producer finished", **stats)
+    # Stay alive so `docker compose up` does not restart a bounded run.
+    while MAX_EVENTS:
+        time.sleep(3600)
+
+
+if __name__ == "__main__":
+    main()

@@ -18,7 +18,7 @@ monitoring:
   check_interval_seconds: 60  # How often to check Flink/Spark health
   
 ml_service:
-  endpoint: "http://stress-prediction-service:5000/model/api/predict"
+  endpoint: "http://stress-prediction-service:5000/v1/predict"
   timeout_seconds: 10
   retry_attempts: 3
   

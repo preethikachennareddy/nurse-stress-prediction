@@ -1,17 +1,14 @@
 #!/bin/bash
-echo "Waiting for Kafka to be ready"
-# Wait until Kafka broker is listening
-while ! nc -z kafka 9092; do
-  sleep 1
-done
+# Creates the input topic and the two dead-letter topics. Idempotent.
+set -euo pipefail
+echo "Waiting for Kafka"
+until kafka-topics --bootstrap-server kafka:9092 --list >/dev/null 2>&1; do sleep 1; done
 
-echo "Creating topic 'stress-topic' with 2 partitions"
-kafka-topics \
-  --create \
-  --topic stress-topic \
-  --bootstrap-server kafka:9092 \
-  --partitions 2 \
-  --replication-factor 1 \
-  --if-not-exists
-
-echo "Topic created (or already exists). Exiting."
+create() {
+  kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists \
+    --topic "$1" --partitions "$2" --replication-factor 1 --config retention.ms="$3"
+}
+create stress-topic        2 86400000    # sensor events (1 day)
+create stress-dlq          1 604800000   # malformed events + failed predictions (7 days)
+create stress-late-events  1 604800000   # events that missed their window (7 days)
+kafka-topics --bootstrap-server kafka:9092 --list

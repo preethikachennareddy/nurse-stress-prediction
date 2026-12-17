@@ -1,0 +1,186 @@
+"""Generates the provisioned Grafana dashboards (JSON) from code.
+
+    python infra/grafana/build_dashboards.py
+
+Keeping dashboards as code means panels are reviewable in a diff and every
+metric name lives next to the others in one file.
+"""
+import json
+import os
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboards")
+PROM = {"type": "prometheus", "uid": "prometheus"}
+INFLUX = {"type": "influxdb", "uid": "influxdb"}
+OP = "flink_taskmanager_job_task_operator_"
+_id = [0]
+
+
+def nid():
+    _id[0] += 1
+    return _id[0]
+
+
+def prom(expr, legend="", ref="A"):
+    return {"datasource": PROM, "expr": expr, "legendFormat": legend, "refId": ref}
+
+
+def influx(query, alias="$tag_id", ref="A"):
+    return {"datasource": INFLUX, "query": query, "rawQuery": True, "resultFormat": "time_series",
+            "alias": alias, "refId": ref}
+
+
+def stat(title, target, x, y, w=4, h=4, unit="short", decimals=None, ds=PROM, mappings=None,
+         thresholds=None, description=""):
+    defaults = {"unit": unit, "color": {"mode": "thresholds"},
+                "thresholds": {"mode": "absolute", "steps": thresholds or [{"color": "text", "value": None}]}}
+    if decimals is not None:
+        defaults["decimals"] = decimals
+    if mappings:
+        defaults["mappings"] = mappings
+    return {"id": nid(), "type": "stat", "title": title, "description": description, "datasource": ds,
+            "gridPos": {"x": x, "y": y, "w": w, "h": h}, "targets": [target],
+            "fieldConfig": {"defaults": defaults, "overrides": []},
+            "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                        "colorMode": "value", "graphMode": "area", "textMode": "auto"}}
+
+
+def ts(title, targets, x, y, w=12, h=8, unit="short", ds=PROM, step=False, min_=None, max_=None,
+       thresholds=None, description=""):
+    custom = {"lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": True}
+    if step:
+        custom["lineInterpolation"] = "stepAfter"
+    if thresholds:
+        custom["thresholdsStyle"] = {"mode": "line+area"}
+    defaults = {"unit": unit, "custom": custom, "color": {"mode": "palette-classic"}}
+    if min_ is not None:
+        defaults["min"] = min_
+    if max_ is not None:
+        defaults["max"] = max_
+    if thresholds:
+        defaults["thresholds"] = {"mode": "absolute", "steps": thresholds}
+    return {"id": nid(), "type": "timeseries", "title": title, "description": description, "datasource": ds,
+            "gridPos": {"x": x, "y": y, "w": w, "h": h}, "targets": targets,
+            "fieldConfig": {"defaults": defaults, "overrides": []},
+            "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
+                        "tooltip": {"mode": "multi", "sort": "desc"}}}
+
+
+def dashboard(uid, title, panels, templating=None, refresh="10s", time_from="now-30m"):
+    return {"uid": uid, "title": title, "tags": ["nurse-stress"], "timezone": "browser",
+            "schemaVersion": 39, "version": 1, "editable": True, "refresh": refresh,
+            "time": {"from": time_from, "to": "now"}, "panels": panels,
+            "templating": {"list": templating or []}, "annotations": {"list": []}}
+
+
+def pipeline_health():
+    _id[0] = 0
+    p = [
+        stat("Valid events / s", prom(f"sum(rate({OP}stressEventsValid[1m]))"), 0, 0, decimals=0,
+             description="Events that passed Avro decoding and validation."),
+        stat("Dead letters / s", prom(f"sum(rate({OP}stressEventsInvalid[1m])) or vector(0)"), 4, 0,
+             decimals=2, description="Malformed events routed to the stress-dlq topic."),
+        stat("Late events (total)", prom(f"sum({OP}stressEventsLate) or vector(0)"), 8, 0,
+             description="Events that arrived after watermark + allowed lateness (stress-late-events topic)."),
+        stat("Kafka consumer lag", prom('sum(kafka_consumergroup_lag{consumergroup="flink-stress-consumer"})'),
+             12, 0, description="Records behind the head of stress-topic (offsets committed on checkpoint)."),
+        stat("p95 end-to-end latency", prom(f'max({OP}stressE2eLatencyMs{{quantile="0.95"}})'), 16, 0,
+             unit="ms", decimals=0,
+             description="Kafka ingest of the newest event in a window -> prediction written to InfluxDB. "
+                         "Includes waiting for the window to close and the watermark delay."),
+        stat("Job restarts", prom("max(flink_jobmanager_job_numRestarts)"), 20, 0,
+             thresholds=[{"color": "text", "value": None}, {"color": "#ec4647", "value": 1}]),
+
+        ts("Throughput", [
+            prom(f"sum(rate({OP}stressEventsValid[1m]))", "valid events/s", "A"),
+            prom(f"sum(rate({OP}stressWindowsFired[1m]))", "windows/s", "B"),
+            prom(f"sum(rate({OP}stressPredictionsWritten[1m]))", "predictions written/s", "C"),
+        ], 0, 4, unit="ops"),
+        ts("Latency percentiles", [
+            prom(f'max({OP}stressE2eLatencyMs{{quantile="0.5"}})', "end-to-end p50", "A"),
+            prom(f'max({OP}stressE2eLatencyMs{{quantile="0.95"}})', "end-to-end p95", "B"),
+            prom(f'max({OP}stressE2eLatencyMs{{quantile="0.99"}})', "end-to-end p99", "C"),
+            prom(f'max({OP}stressPipelineLatencyMs{{quantile="0.95"}})', "window fired -> written p95", "D"),
+        ], 12, 4, unit="ms",
+            description="End-to-end includes the window length and watermark delay; the 'window fired' "
+                        "series isolates scoring + sink time."),
+
+        ts("Kafka consumer lag by partition", [
+            prom('kafka_consumergroup_lag{consumergroup="flink-stress-consumer"}', "partition {{partition}}", "A"),
+            prom(f"sum({OP}pendingRecords)", "Flink pendingRecords", "B"),
+        ], 0, 12),
+        ts("Checkpoints", [
+            prom("max(flink_jobmanager_job_lastCheckpointDuration)", "last duration (ms)", "A"),
+            prom("max(flink_jobmanager_job_numberOfCompletedCheckpoints)", "completed", "B"),
+            prom("max(flink_jobmanager_job_numberOfFailedCheckpoints)", "failed", "C"),
+        ], 12, 12),
+
+        ts("Dead letters by reason (per minute)", [
+            prom(f"sum by (reason) (rate({OP}stressEventsInvalid[1m])) * 60", "{{reason}}", "A"),
+            prom(f"sum(rate({OP}stressEventsLate[1m])) * 60", "late_event", "B"),
+            prom(f"sum(rate({OP}stressPredictionsFailed[1m])) * 60", "prediction_failed", "C"),
+        ], 0, 20),
+        ts("Model API scoring latency", [
+            prom("histogram_quantile(0.5, sum by (le) (rate(stress_predict_latency_seconds_bucket[1m])))", "p50", "A"),
+            prom("histogram_quantile(0.95, sum by (le) (rate(stress_predict_latency_seconds_bucket[1m])))", "p95", "B"),
+        ], 12, 20, unit="s"),
+    ]
+    return dashboard("pipeline-health", "Pipeline health", p)
+
+
+def nurse_stress():
+    _id[0] = 0
+    where = "\"id\" =~ /^$nurse$/ AND $timeFilter"
+    level_map = [{"type": "value", "options": {
+        "0": {"text": "No stress", "color": "#0aac23", "index": 0},
+        "1": {"text": "Moderate", "color": "#fbb315", "index": 1},
+        "2": {"text": "High stress", "color": "#ec4647", "index": 2}}}]
+    nurse_var = {
+        "name": "nurse", "label": "Nurse", "type": "query", "datasource": INFLUX,
+        "query": 'SHOW TAG VALUES FROM "stress_predictions" WITH KEY = "id"',
+        "definition": 'SHOW TAG VALUES FROM "stress_predictions" WITH KEY = "id"',
+        "refresh": 2, "multi": True, "includeAll": True, "current": {"text": "All", "value": "$__all"},
+    }
+    p = [
+        stat("Latest stress level", influx(
+            f'SELECT last("stress_level") FROM "stress_predictions" WHERE {where} GROUP BY "id"'),
+            0, 0, w=12, h=5, ds=INFLUX, mappings=level_map, decimals=0,
+            description="Most recent window per nurse. Green / amber / red are paired with a text label."),
+        stat("Windows scored", influx(
+            f'SELECT count("stress_level") FROM "stress_predictions" WHERE {where} GROUP BY "id"'),
+            12, 0, w=12, h=5, ds=INFLUX),
+        ts("Stress level (0 none, 1 moderate, 2 high)", [influx(
+            f'SELECT last("stress_level") FROM "stress_predictions" WHERE {where} '
+            'GROUP BY time($__interval), "id" fill(none)')], 0, 5, w=24, ds=INFLUX, step=True, min_=0, max_=2),
+        ts("P(high stress)", [influx(
+            f'SELECT mean("p_2") FROM "stress_predictions" WHERE {where} '
+            'GROUP BY time($__interval), "id" fill(none)')], 0, 13, ds=INFLUX, unit="percentunit", min_=0, max_=1),
+        ts("Heart rate (window mean)", [influx(
+            f'SELECT mean("hr_mean") FROM "stress_predictions" WHERE {where} '
+            'GROUP BY time($__interval), "id" fill(none)')], 12, 13, ds=INFLUX, unit="bpm"),
+        ts("EDA (window mean, µS)", [influx(
+            f'SELECT mean("eda_mean") FROM "stress_predictions" WHERE {where} '
+            'GROUP BY time($__interval), "id" fill(none)')], 0, 21, ds=INFLUX),
+        ts("Skin temperature (window mean)", [influx(
+            f'SELECT mean("temp_mean") FROM "stress_predictions" WHERE {where} '
+            'GROUP BY time($__interval), "id" fill(none)')], 12, 21, ds=INFLUX, unit="celsius"),
+
+        ts("Drift: PSI vs training data", [prom("stress_drift_psi", "{{signal}}")], 0, 29,
+           thresholds=[{"color": "transparent", "value": None}, {"color": "#fbb315", "value": 0.1},
+                       {"color": "#ec4647", "value": 0.2}],
+           description="Population Stability Index of the last 30 min of predictions and features vs the "
+                       "training distribution. < 0.1 stable, 0.1-0.2 moderate, > 0.2 investigate."),
+        ts("Prediction mix over time", [prom(
+            f"sum by (stress_class) (rate({OP}stressPredictions[5m])) / ignoring(stress_class) "
+            f"group_left sum(rate({OP}stressPredictions[5m]))", "class {{stress_class}}")],
+           12, 29, unit="percentunit", min_=0, max_=1,
+           description="Share of windows predicted as each class (5 min rate). A sudden shift is a drift signal."),
+    ]
+    return dashboard("nurse-stress", "Nurse stress", p, templating=[nurse_var], time_from="now-1h")
+
+
+if __name__ == "__main__":
+    os.makedirs(OUT, exist_ok=True)
+    for name, d in (("pipeline-health", pipeline_health()), ("nurse-stress", nurse_stress())):
+        with open(os.path.join(OUT, f"{name}.json"), "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=2)
+        print("wrote", name)

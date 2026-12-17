@@ -18,6 +18,8 @@ from dask.distributed import Client, LocalCluster
 from typing import List, Dict, Optional
 import numpy as np
 
+from stress_ml.features import FEATURE_NAMES, windowed_features
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -42,7 +44,7 @@ class DaskStressProcessor:
         )
         
         # Load Avro schema
-        schema_path = "/data/nurse_sensor_event.avsc"
+        schema_path = "/schemas/sensor_event.avsc"
         self.avro_schema = avro.schema.parse(open(schema_path, "r").read())
         
         # Initialize InfluxDB client
@@ -56,6 +58,11 @@ class DaskStressProcessor:
             database=self.config['influxdb']['database']
         )
         
+        # Window size comes from the served model, same contract as the Flink job
+        base = self.config['ml_service']['endpoint'].rsplit('/', 1)[0]
+        self.predict_url = base + "/predict"
+        self.window_seconds = self._model_window_seconds(base)
+
         # Initialize Dask
         self.dask_client = self._init_dask()
         
@@ -66,6 +73,14 @@ class DaskStressProcessor:
         self.running = False
         self.batch_count = 0
         
+    def _model_window_seconds(self, base: str) -> int:
+        for _ in range(30):
+            try:
+                return int(requests.get(base + "/model", timeout=3).json()["window_seconds"])
+            except Exception:
+                time.sleep(2)
+        return 30
+
     def _init_dask(self) -> Optional[Client]:
         """Initialize Dask client (local or distributed)."""
         try:
@@ -138,83 +153,52 @@ class DaskStressProcessor:
     
     def process_batch(self, batch: List[Dict]) -> pd.DataFrame:
         """
-        Process a batch of sensor data:
-        1. Convert to DataFrame
-        2. Group by nurse ID
-        3. Calculate averages per nurse
-        4. Predict stress levels
+        Process a batch of sensor data with the same window features as the
+        Flink job (shared stress_ml/features.py), then score each window with
+        the prediction service.
         """
         if not batch:
             return pd.DataFrame()
-        
-        # Convert to DataFrame
-        df = pd.DataFrame(batch)
-        
-        # Group by nurse ID and calculate averages
-        aggregated = df.groupby('id').agg({
-            'X': 'mean',
-            'Y': 'mean',
-            'Z': 'mean',
-            'EDA': 'mean',
-            'HR': 'mean',
-            'TEMP': 'mean',
-            'datetime': 'max'  # Use latest timestamp
-        }).reset_index()
-        
-        logger.info(f"Aggregated {len(df)} records into {len(aggregated)} nurse summaries")
-        
-        # Predict stress levels
+
+        df = pd.DataFrame(batch).dropna(subset=["X", "Y", "Z", "EDA", "HR", "TEMP", "id", "datetime"])
+        ts = pd.to_datetime(df["datetime"], format="ISO8601", utc=True, errors="coerce")
+        df = df[ts.notna()]
+        epoch = pd.Timestamp("1970-01-01", tz="UTC")
+        df["ts_ms"] = ((ts[ts.notna()] - epoch) // pd.Timedelta(milliseconds=1)).astype("int64")
+
+        windows = windowed_features(df, self.window_seconds, min_fill=0.0)
+        logger.info(f"Aggregated {len(df)} records into {len(windows)} nurse windows")
+
         predictions = []
-        for _, row in aggregated.iterrows():
-            try:
-                stress_level = self.predict_stress(
-                    row['X'], row['Y'], row['Z'],
-                    row['EDA'], row['HR'], row['TEMP']
-                )
-                predictions.append({
-                    'id': row['id'],
-                    'X': row['X'],
-                    'Y': row['Y'],
-                    'Z': row['Z'],
-                    'EDA': row['EDA'],
-                    'HR': row['HR'],
-                    'TEMP': row['TEMP'],
-                    'datetime': row['datetime'],
-                    'stress_level': stress_level
-                })
-            except Exception as e:
-                logger.error(f"Error predicting stress for nurse {row['id']}: {e}")
-        
+        for _, row in windows.iterrows():
+            level = self.predict_stress(row)
+            if level is None:
+                continue  # no made-up default: a missing score is better than a wrong one
+            out = {"id": row["id"], "window_start": int(row["window_start"]),
+                   "n_events": int(row["n_events"]), "stress_level": level}
+            out.update({f: float(row[f]) for f in FEATURE_NAMES})
+            predictions.append(out)
         return pd.DataFrame(predictions)
-    
-    def predict_stress(self, x: float, y: float, z: float, 
-                      eda: float, hr: float, temp: float) -> int:
-        """Call ML service to predict stress level."""
-        endpoint = self.config['ml_service']['endpoint']
-        url = f"{endpoint}?x={x}&y={y}&z={z}&eda={eda}&hr={hr}&temp={temp}"
-        
+
+    def predict_stress(self, row) -> Optional[int]:
+        """POST one window's features to the prediction service."""
+        body = {"nurse_id": str(row["id"]), "window_seconds": self.window_seconds,
+                "window_start_ms": int(row["window_start"]),
+                "features": {f: float(row[f]) for f in FEATURE_NAMES}}
         for attempt in range(self.config['ml_service']['retry_attempts']):
             try:
-                response = requests.get(
-                    url,
-                    timeout=self.config['ml_service']['timeout_seconds']
-                )
-                
+                response = requests.post(self.predict_url, json=body,
+                                         timeout=self.config['ml_service']['timeout_seconds'])
                 if response.status_code == 200:
-                    result = response.json()
-                    # Convert to float first, then to int (handles "2.0" string)
-                    return int(float(result['stress_level_prediction']))
-                else:
-                    logger.warning(f"ML service returned {response.status_code}")
-                    
+                    return int(response.json()["stress_level"])
+                logger.warning(f"ML service returned {response.status_code}: {response.text[:200]}")
+                if response.status_code < 500:
+                    return None
             except Exception as e:
                 logger.error(f"Error calling ML service (attempt {attempt + 1}): {e}")
                 time.sleep(1)
-        
-        # Default to moderate stress if prediction fails
-        logger.warning("Using default stress level (1) due to prediction failure")
-        return 1
-    
+        return None
+
     def write_to_influxdb(self, results: pd.DataFrame):
         """Write results to InfluxDB."""
         if results.empty:
@@ -222,36 +206,15 @@ class DaskStressProcessor:
         
         points = []
         for _, row in results.iterrows():
-            # Convert datetime string to timestamp in milliseconds
-            try:
-                dt_str = str(row['datetime'])
-                # Parse datetime and convert to milliseconds timestamp
-                from datetime import datetime
-                dt = datetime.strptime(dt_str.split('.')[0], '%Y-%m-%d %H:%M:%S')
-                timestamp_ms = int(dt.timestamp() * 1000)
-            except Exception as e:
-                logger.warning(f"Error parsing datetime '{row['datetime']}': {e}, using current time")
-                timestamp_ms = int(time.time() * 1000)
-            
-            point = {
+            fields = {f: float(row[f]) for f in FEATURE_NAMES}
+            fields.update({"stress_level": int(row["stress_level"]), "n_events": int(row["n_events"])})
+            points.append({
                 "measurement": self.config['influxdb']['measurement'],
-                "tags": {
-                    "id": str(row['id']),
-                    "source": "dask-fallback"
-                },
-                "time": timestamp_ms,
-                "fields": {
-                    "X": float(row['X']),
-                    "Y": float(row['Y']),
-                    "Z": float(row['Z']),
-                    "EDA": float(row['EDA']),
-                    "HR": float(row['HR']),
-                    "TEMP": float(row['TEMP']),
-                    "stress_level": int(row['stress_level'])
-                }
-            }
-            points.append(point)
-        
+                "tags": {"id": str(row['id']), "source": "dask-fallback"},
+                "time": int(row["window_start"]),
+                "fields": fields,
+            })
+
         try:
             self.influx_client.write_points(points, time_precision='ms')
             logger.info(f"Wrote {len(points)} points to InfluxDB")

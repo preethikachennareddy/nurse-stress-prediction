@@ -1,225 +1,170 @@
-# Stress Prediction Pipeline: Real-Time Kafka
- 
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://python.org)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.32-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io)
-[![Kafka](https://img.shields.io/badge/Apache%20Kafka-3.x-231F20?logo=apachekafka&logoColor=white)](https://kafka.apache.org)
-[![Flink](https://img.shields.io/badge/Apache%20Flink-1.x-E6526F?logo=apacheflink&logoColor=white)](https://flink.apache.org)
-[![LightGBM](https://img.shields.io/badge/LightGBM-model-2E86AB?logo=python&logoColor=white)](https://lightgbm.readthedocs.io)
-[![Flask](https://img.shields.io/badge/Flask-API-000000?logo=flask&logoColor=white)](https://flask.palletsprojects.com)
- 
-### [View Live Demo](https://nurse-stress-prediction-preethika.streamlit.app)
- 
-A containerized Kafka streaming pipeline for processing worker stress data in real-time. Integrates with Java-based Flink for ML inference.
- 
-## Live Demo
- 
-[https://nurse-stress-prediction-preethika.streamlit.app](https://nurse-stress-prediction-preethika.streamlit.app)
- 
-Interactive dashboard showing real-time stress predictions from the LightGBM and GradientBoosting models side by side.
+# Nurse Stress Prediction: real-time streaming ML pipeline
+
+[![CI](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/workflows/ci.yml/badge.svg)](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/workflows/ci.yml)
+[![Kafka](https://img.shields.io/badge/Apache%20Kafka-7.6-231F20?logo=apachekafka&logoColor=white)](https://kafka.apache.org)
+[![Flink](https://img.shields.io/badge/Apache%20Flink-1.19-E6526F?logo=apacheflink&logoColor=white)](https://flink.apache.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![PyTorch](https://img.shields.io/badge/PyTorch-1D--CNN-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org)
+[![LightGBM](https://img.shields.io/badge/LightGBM-served%20model-2E86AB)](https://lightgbm.readthedocs.io)
+
+Wearable data from nurses on shift (Empatica E4: electrodermal activity, heart rate, skin
+temperature, accelerometer) is streamed through **Kafka**. A **Flink** job validates it,
+builds event-time windows per nurse and scores each window with a **LightGBM** model behind
+a **FastAPI** service. Results go to **InfluxDB**. **Prometheus + Grafana** monitor both
+the pipeline (throughput, consumer lag, p95 latency, checkpoints, dead letters) and the
+model (prediction mix, drift).
+
+### [Live demo (Streamlit, simulated data)](https://nurse-stress-prediction-preethika.streamlit.app)
+
+## Highlights
+
+- **Honest evaluation.** Models are scored on nurses they never saw (leave-one-nurse-out
+  CV). The original random row split leaked near-duplicate 32 Hz samples between train
+  and test; the report shows by how much. → [`reports/model_report.md`](reports/model_report.md)
+- **Deep learning baseline.** A 1D-CNN in PyTorch on raw signal windows, compared with
+  LightGBM and Random Forest on the same held-out nurses.
+- **Train/serve parity.** The 16 window features are computed by the same running sums in
+  Python (training) and Java (Flink). Both are tested against one shared fixture, and the
+  API rejects windows of the wrong size (HTTP 422).
+- **Fault tolerance, proven by a test.** CI kills the Flink TaskManager mid-stream, waits
+  for recovery from a checkpoint, then rebuilds ground truth straight from Kafka and checks
+  every window's event count exactly. → [`docs/checkpoint-recovery.md`](docs/checkpoint-recovery.md)
+- **Bad data never crashes the job.** Corrupt Avro, missing fields, out-of-range values,
+  bad timestamps and failed predictions go to a dead-letter topic with the reason and the
+  original bytes. Late events go to their own topic instead of being silently dropped.
+- **One command.** `docker compose up --build -d` builds and starts everything, including
+  the Flink job and pre-provisioned Grafana dashboards.
 
 ## Architecture
 
-![sysarch](assets/architecture_diagram.png "sysarch")
-
-## Flink Workflow
-
-![sysarch](assets/flink_workflow.png "sysarch")
-
-## Prerequisites
-
-- **Docker Desktop** (with Docker Compose v2)
-- **Git**
-- **Java 17**
-- **Python 3.8+** (for local development, optional)
-- **2 GB+ available disk space**
-
-## Quick Start For Primary Flink Workflow (5 minutes)
-
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/peppermintflowers/nurse_stress_prediction.git
-cd nurse_stress_prediction
+```mermaid
+flowchart LR
+  P[Replay producer<br/>32 Hz, real-time] -->|Avro| K[(Kafka<br/>stress-topic)]
+  K --> F
+  subgraph F[Flink job]
+    direction LR
+    V[Decode + validate] --> W[Event-time windows<br/>per nurse] --> S[Async scoring]
+  end
+  S <-->|POST /v1/predict| A[FastAPI<br/>LightGBM]
+  S --> I[(InfluxDB)]
+  V -->|invalid| D[(stress-dlq)]
+  W -->|late| L[(stress-late-events)]
+  S -->|failed| D
+  I --> A
+  I --> G[Grafana]
+  F -->|metrics| PR[Prometheus] --> G
+  A -->|metrics + drift PSI| PR
 ```
 
-### 2. Verify Docker is Running
+| Component | What it does |
+|---|---|
+| `data/producer.py` | Replays recorded E4 data at real-time speed, keeping the original 32 Hz spacing. Can inject malformed and late events, and fan out to N virtual nurses for load tests. |
+| `schemas/sensor_event.avsc` | The one Avro schema, used by the producer, the Flink job and the Dask fallback. |
+| `flink-stress-data-processor/` | Flink 1.19 job: never-throwing Avro deserializer + validation, bounded-out-of-orderness watermarks, tumbling event-time windows with allowed lateness, async I/O to the model API with retries, batched InfluxDB sink, Kafka dead-letter sink, custom metrics. |
+| `api/` | FastAPI: `POST /v1/predict`, `GET /nurses/{id}/stress`, `GET /nurses`, `GET /v1/model`, `/metrics`; background drift monitor (PSI). |
+| `ml_model/stress_ml/` | Data loading, shared feature definition, nurse-level CV, LightGBM / Random Forest / 1D-CNN, permutation + SHAP importance, export, report. |
+| `infra/` | Prometheus scrape config; Grafana datasources and dashboards (generated from `infra/grafana/build_dashboards.py`). |
+| `dask-fallback/` | Optional batch processor that uses the same features and API (`--profile fallback`). |
+
+## Quick start
+
+Requirements: Docker with Compose v2, about 6 GB of free RAM.
 
 ```bash
-docker --version
-docker compose version
-```
-
-Both should output version info. If not, install Docker Desktop.
-
-### 3. Start All Services
-
-From the project root (`nurse_stress_prediction`), run:
-
-```bash
+git clone https://github.com/preethikachennareddy/nurse-stress-prediction.git
+cd nurse-stress-prediction
 docker compose up --build -d
 ```
 
-This will:
-- Pull/build all images
-- Start containers in detached mode
-- CSV producer will immediately begin streaming data from csv files in `data/workers.csv.zip` to Kafka
-
-### 4. Verify Services are Running
-
-```bash
-docker compose ps
-```
-
-### 5. Monitor the Pipeline
-
-**Kafka UI Dashboard** (view topics & messages):
-- Open http://localhost:8080 in your browser
-- Navigate to **Topics** → **stress-topic** to see messages flowing
-
-  ![sysarch](assets/kafka-ui.png "sysarch")
-
-- Open http://localhost:8081 in your browser
-- Check that Flink is up and two task slots are available
-
-  ![sysarch](assets/flink-ui.png "sysarch")
-
-**Producer Logs** (see data being sent):
-```bash
-docker compose logs csv-producer --tail 50 -f
-```
-
-**View logs for other services:**
-```bash
-# All services
-docker compose logs -f
-
-# Specific service
-docker compose logs kafka -f
-docker compose logs csv-producer -f
-docker compose logs flink-jobmanager -f
-
-# Last N lines
-docker compose logs --tail 100
-```
-
-### 6. Build Flink Job Jar
-
-Run from project directory:
-
-```bash
-cd flink-stress-data-processor
-mvn clean package
-```
-
-After executing the above commands the `flink-stress-data-processor-1.0-SNAPSHOT.jar` should get generated in the `target` folder of the `flink-stress-data-processor` directory.
-
-### 7. Submit Flink Job Jar
-
-- Open http://localhost:8081 in your browser
-- Upload the jar file `flink-stress-data-processor-1.0-SNAPSHOT.jar` generated in the previous step and submit the job
-
-  ![sysarch](assets/flink_jar.png "sysarch")
-
-- Verify that the job is running and that real-time watermarks are generated
-
-  ![sysarch](assets/flink_job_running.png "sysarch")
-  ![sysarch](assets/flink_watermark.png "sysarch")
-
-### 8. Create dashboard in Grafana and visualise results
-
-- Open http://localhost:3000 in your browser
-- Use `admin/admin` as credentials
-- Connect to InfluxDB
-- Use the UI to build queries and create dashboards to visualise the real-time processed data
-- The Grafana dashboard was created in UI for Flink and its code has been exported to `grafana_dashboard_for_flink.json` and placed in the directory `grafana_dashboard_json`
-
-  ![sysarch](assets/dashboard.png "sysarch")
-
-  ![sysarch](assets/panel1.png "sysarch")
-
-  ![sysarch](assets/panel2.png "sysarch")
-
-  ![sysarch](assets/panel3.png "sysarch")
-
-  ![sysarch](assets/panel4.png "sysarch")
-
-## Streamlit Demo Dashboard
-
-A standalone demo dashboard is available at:
-
-[https://nurse-stress-prediction-preethika.streamlit.app](https://nurse-stress-prediction-preethika.streamlit.app)
-
-To run it locally:
-
-```bash
-pip install -r requirements.txt
-streamlit run streamlit_dashboard.py
-```
-
-The dashboard runs in simulated mode by default. To enable live predictions, start the Flask API first:
-
-```bash
-cd flask-predictor
-python app.py
-```
-
-## ML Models
-
-Two models are trained on physiological sensor data from wearable devices (Empatica E4 wristband):
-
-| Model | File |
+| Open | For |
 |---|---|
-| LightGBM | `ml_model/stress_prediction_model_lgbm.joblib` |
-| GradientBoosting | `ml_model/stress_prediction_model.joblib` |
+| http://localhost:3000 | Grafana, with **Pipeline health** and **Nurse stress** dashboards pre-loaded |
+| http://localhost:8000/docs | API (try `GET /nurses/6D/stress`) |
+| http://localhost:8081 | Flink UI: job graph, watermarks, checkpoints |
+| http://localhost:8080 | Kafka UI: `stress-topic`, `stress-dlq`, `stress-late-events` |
+| http://localhost:9090 | Prometheus |
 
-**Features:** `Orientation_X`, `Orientation_Y`, `Orientation_Z`, `Heart_Rate`, `Skin_Temp`, `EDA`
+The first predictions appear about one window length (30 s by default) plus 5 s after the
+job starts.
 
-**Stress labels:** `0` = No stress, `1` = Moderate stress, `2` = High stress
+Useful knobs (set before `docker compose up`):
 
-**API endpoint:** `GET /model/api/predict?x=&y=&z=&eda=&hr=&temp=&model=lgbm`
+| Variable | Default | Effect |
+|---|---|---|
+| `REPLAY_SPEED` | `1.0` | Replay faster than real time (event-time spacing is preserved) |
+| `LOAD_MULTIPLIER` | `1` | Fan out to N virtual nurses to load-test throughput |
+| `MALFORMED_RATE` | `0.001` | Share of deliberately broken messages (dead-letter demo) |
+| `LATE_RATE` | `0.0005` | Share of events held back 60 s (late-data demo) |
+| `CHECKPOINT_INTERVAL_MS` | `10000` | Flink checkpoint interval |
 
-## Dask Fallback System
+## Model
 
-This project includes an automatic fallback system using Dask ML that activates when the primary Flink pipeline experiences resource constraints. The fallback ensures continuous stress monitoring without data loss.
+Dataset: Hosseini et al., *A multimodal sensor dataset for continuous stress detection of
+nurses in a hospital* (Scientific Data, 2022), via Kaggle [`priyankraval/nurse-stress-prediction-wearable-sensors`](https://www.kaggle.com/datasets/priyankraval/nurse-stress-prediction-wearable-sensors):
+about 11.5M samples from 15 nurses, labelled no / moderate / high stress.
 
-**Key features:**
-- Automatic switching based on processing latency
-- Processes larger batches (1000 messages) at lower frequency
-- Zero data loss via Kafka checkpoints
-- Fully configurable thresholds and batch sizes
-- Writes to same InfluxDB with `source=dask-fallback` tag
+Features per window and per signal (EDA, HR, skin temperature, accelerometer magnitude):
+mean, standard deviation, min and max. That makes 16 features, all computable incrementally
+in Flink.
 
-**Quick start:**
+Full results, figures and per-nurse scores: **[`reports/model_report.md`](reports/model_report.md)**.
+
+Reproduce (the dataset is too big for the repo; the CNN's cross-validation takes most of the time):
+
 ```bash
-# System monitors automatically - no action needed
-docker compose up -d
-
-# View fallback status
-docker compose logs dask-fallback -f
-
-# Test the fallback
-cd dask-fallback && ./test_fallback.sh
+cd ml_model
+pip install -r requirements.txt
+python -m stress_ml.train --data /path/to/merged_data.csv   # or omit --data to download via kagglehub
+docker compose up --build -d                                # serves the new model
 ```
 
-**Documentation:**
-- [Integration Guide](DASK_FALLBACK_INTEGRATION.md) — How it works with existing system
-- [Full Documentation](dask-fallback/README.md) — Detailed technical docs
-- [Quick Start](dask-fallback/QUICK_START.md) — Commands and tips
+This writes `ml_model/artifacts/` (LightGBM model in text format and `metadata.json` with
+the feature contract, window size, CV metrics and drift reference) and `reports/`.
 
-## Project Structure
+## Testing
+
+| Layer | What | Command |
+|---|---|---|
+| Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test | `pytest tests` |
+| Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity with Python** | `cd flink-stress-data-processor && mvn verify` |
+| Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
+| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana | `python scripts/integration_test.py` |
+| Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
+
+All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+## Design notes
+
+- **Event time, not arrival time.** Each event carries its sensor timestamp. The watermark
+  trails the newest event by 5 s. A window fires when the watermark passes its end, and
+  re-fires with corrected features for events up to 10 s later. The InfluxDB point is
+  overwritten because it is keyed by window start. Later events go to `stress-late-events`
+  and are counted in Grafana.
+- **Why LightGBM is served and the CNN is not.** The served model has to work on what
+  Flink can compute in O(1) state per window: running sums. The CNN needs the raw window
+  buffered in state and was used as an offline comparison.
+- **Drift.** The API compares the last 30 minutes of predictions and key features with the
+  training distribution stored in `metadata.json` (Population Stability Index, alert line
+  at 0.2), and Flink counts predictions per class. Both are charted in Grafana.
+- **Old setup, for comparison.** The previous version scored single raw samples with a
+  model evaluated on a random row split, used processing-time fallbacks for bad timestamps,
+  had a prediction service that could not find its model inside Docker, and needed a
+  manual jar upload. The git history has it.
+
+## Repository layout
 
 ```
-.
-├── assets                        # images used in README
-├── dask-fallback                 # dask-fallback code and documentation
-├── data                          # kafka producer code, data source and data downsampling code
-├── flask-predictor               # Flask API that serves both ML models
-├── flink-stress-data-processor   # Flink job code
-├── grafana_dashboard_json        # exported JSON for Grafana dashboards
-├── ml_model                      # model training code and .joblib model files
-├── README.md                     
-├── docker-compose.yml
-├── requirements.txt
-└── streamlit_dashboard.py        # Streamlit demo dashboard
-
+api/                         FastAPI service (+ drift monitor)
+data/                        replay producer, topic setup, recorded data for 2 nurses
+docs/checkpoint-recovery.md  how fault tolerance is tested
+flink-stress-data-processor/ Flink job (Java 17, Maven)
+infra/                       Prometheus + Grafana provisioning, dashboards as code
+ml_model/stress_ml/          training, evaluation, CNN, report
+ml_model/artifacts/          served model (model.txt + metadata.json)
+reports/                     model report, figures, recovery test result
+schemas/                     Avro schema (single source of truth)
+scripts/                     end-to-end and recovery tests
+tests/                       Python tests and the shared feature-parity fixture
+dask-fallback/               optional Dask batch processor
+streamlit_dashboard.py       standalone demo (simulated data)
 ```

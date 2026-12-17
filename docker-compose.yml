@@ -1,170 +1,208 @@
-version: "3.8"
+# One command: docker compose up --build -d
+#
+#   Kafka UI      http://localhost:8080
+#   Flink UI      http://localhost:8081
+#   API docs      http://localhost:8000/docs
+#   Grafana       http://localhost:3000   (admin / admin, dashboards pre-loaded)
+#   Prometheus    http://localhost:9090
+#
+# Optional Dask fallback processor: docker compose --profile fallback up -d
+
+x-flink-properties: &flink-properties |
+  jobmanager.rpc.address: jobmanager
+  taskmanager.numberOfTaskSlots: 2
+  parallelism.default: 2
+  jobmanager.memory.process.size: 1200m
+  taskmanager.memory.process.size: 1600m
+  state.backend.type: hashmap
+  state.checkpoints.dir: file:///opt/flink/checkpoints
+  state.checkpoints.num-retained: 3
+  execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+  restart-strategy.type: fixed-delay
+  restart-strategy.fixed-delay.attempts: 1000
+  restart-strategy.fixed-delay.delay: 5 s
+  heartbeat.timeout: 20000
+  metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+  metrics.reporter.prom.port: 9249
+
+x-flink-build: &flink-build
+  context: .
+  dockerfile: flink-stress-data-processor/Dockerfile
 
 services:
-  # -----------------------------
-  # FLINK + METRICS STACK
-  # -----------------------------
-  jobmanager:
-    image: flink:1.19
-    hostname: jobmanager
-    ports:
-      - "8081:8081"
-    command: jobmanager
-    networks:
-      - app-net
-
-  taskmanager:
-    image: flink:1.19
-    hostname: taskmanager
-    environment:
-      - |
-        FLINK_PROPERTIES=
-        taskmanager.numberOfTaskSlots: 2
-        jobmanager.rpc.address: jobmanager
-    command: taskmanager
-    depends_on:
-      - jobmanager
-    networks:
-      - app-net
-
-  influxdb:
-    image: influxdb:1.8
-    container_name: influxdb
-    ports:
-      - "8086:8086"
-    environment:
-      - INFLUXDB_DB=flink_sink
-    networks:
-      - app-net
-
-  grafana:
-    image: grafana/grafana:latest
-    ports:
-      - "3000:3000"
-    volumes:
-      - grafana-storage:/var/lib/grafana
-    depends_on:
-      - influxdb
-    networks:
-      - app-net
-
-  # -----------------------------
-  # KAFKA STACK (ZooKeeper + Kafka + Tools)
-  # -----------------------------
+  # ---------------------------------------------------------------- Kafka
   zookeeper:
-    image: confluentinc/cp-zookeeper:7.0.1
-    container_name: zookeeper
+    image: confluentinc/cp-zookeeper:7.6.1
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
-    ports:
-      - "2181:2181"
     restart: unless-stopped
-    networks:
-      - app-net
 
   kafka:
-    image: confluentinc/cp-kafka:7.0.1
-    container_name: kafka
-    depends_on:
-      - zookeeper
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on: [zookeeper]
+    ports:
+      - "29092:29092"   # for tools on the host (tests, scripts)
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    ports:
-      - "9092:9092"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
     restart: unless-stopped
-    networks:
-      - app-net
+
+  create-topics:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    volumes:
+      - ./data/create_topic.sh:/create_topic.sh:ro
+    entrypoint: ["bash", "/create_topic.sh"]
+    restart: "no"
 
   kafka-ui:
-    image: provectuslabs/kafka-ui
-    container_name: kafka-ui
-    ports:
-      - "8080:8080"
+    image: provectuslabs/kafka-ui:v0.7.2
+    ports: ["8080:8080"]
     environment:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on: [kafka]
     restart: unless-stopped
-    networks:
-      - app-net
-
-  create-topic:
-    image: confluentinc/cp-kafka:7.0.1
-    container_name: create-topic
-    depends_on:
-      - kafka
-    volumes:
-      - ./data/create_topic.sh:/create_topic.sh
-    entrypoint: [ "bash", "/create_topic.sh" ]
-    restart: "no"
-    networks:
-      - app-net
 
   csv-producer:
     build:
-      context: ./data
-      dockerfile: Dockerfile.producer
-    container_name: csv-producer
+      context: .
+      dockerfile: data/Dockerfile.producer
     depends_on:
-      - kafka
+      create-topics: {condition: service_completed_successfully}
     volumes:
-      - ./data:/data:ro
+      - ./data/workers.csv.zip:/data/workers.csv.zip:ro
     environment:
-      TOPIC: stress-topic
       KAFKA_BOOTSTRAP: kafka:9092
-      PRODUCER_LOOP: "true"
+      TOPIC: stress-topic
+      REPLAY_SPEED: ${REPLAY_SPEED:-1.0}
+      LOAD_MULTIPLIER: ${LOAD_MULTIPLIER:-1}
+      MALFORMED_RATE: ${MALFORMED_RATE:-0.001}
+      LATE_RATE: ${LATE_RATE:-0.0005}
+      MAX_EVENTS: ${MAX_EVENTS:-0}
+    restart: on-failure
+
+  # ---------------------------------------------------------------- Serving + storage
+  influxdb:
+    image: influxdb:1.8
+    ports: ["8086:8086"]
+    environment:
+      INFLUXDB_DB: flink_sink
+      INFLUXDB_HTTP_LOG_ENABLED: "false"
+    volumes:
+      - influx-data:/var/lib/influxdb
+    healthcheck:
+      test: ["CMD", "influx", "-execute", "SHOW DATABASES"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     restart: unless-stopped
-    networks:
-      - app-net
 
   stress-prediction-service:
     build:
-      context: ./flask-predictor
-    ports:
-      - "8000:5000"
-    restart: always
-    networks:
-      - app-net
-
-#  flink-job:
-#    build:
-#      context: ./flink-stress-data-processor
-#      dockerfile: Dockerfile
-#    networks:
-#      - app-net
-#    restart: "no"
-#    command: [ "sleep", "infinity" ]
-
-  # -----------------------------
-  # DASK FALLBACK PROCESSOR
-  # -----------------------------
-  dask-fallback:
-    build:
-      context: ./dask-fallback
-      dockerfile: Dockerfile
-    container_name: dask-fallback
+      context: .
+      dockerfile: api/Dockerfile
+    ports: ["8000:5000"]
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_DB: flink_sink
     depends_on:
-      - kafka
-      - influxdb
-      - stress-prediction-service
+      influxdb: {condition: service_healthy}
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Flink (application mode)
+  jobmanager:
+    build: *flink-build
+    image: nurse-stress-flink:latest
+    command: standalone-job --job-classname com.nurse.stress.prediction.StressPredictorJob
+    ports: ["8081:8081"]
+    environment:
+      FLINK_PROPERTIES: *flink-properties
+      KAFKA_BOOTSTRAP: kafka:9092
+      PREDICTION_URL: http://stress-prediction-service:5000
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_DB: flink_sink
+      CHECKPOINT_INTERVAL_MS: ${CHECKPOINT_INTERVAL_MS:-10000}
+      PARALLELISM: "2"
     volumes:
-      - ./data/nurse_sensor_event.avsc:/data/nurse_sensor_event.avsc:ro
+      - flink-checkpoints:/opt/flink/checkpoints
+    depends_on:
+      create-topics: {condition: service_completed_successfully}
+      stress-prediction-service: {condition: service_healthy}
+      influxdb: {condition: service_healthy}
+    restart: unless-stopped
+
+  taskmanager:
+    build: *flink-build
+    image: nurse-stress-flink:latest
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: *flink-properties
+    volumes:
+      - flink-checkpoints:/opt/flink/checkpoints
+    depends_on: [jobmanager]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Monitoring
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    command: ["--kafka.server=kafka:9092"]
+    depends_on:
+      kafka: {condition: service_healthy}
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.53.1
+    ports: ["9090:9090"]
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.1.4
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/pipeline-health.json
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-storage:/var/lib/grafana
+    depends_on: [influxdb, prometheus]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Optional
+  dask-fallback:
+    profiles: ["fallback"]
+    build:
+      context: .
+      dockerfile: dask-fallback/Dockerfile
+    depends_on: [kafka, influxdb, stress-prediction-service]
+    volumes:
       - ./dask-fallback/config.yaml:/app/config.yaml:ro
     environment:
-      - PYTHONUNBUFFERED=1
+      PYTHONUNBUFFERED: "1"
     restart: unless-stopped
-    networks:
-      - app-net
-
 
 volumes:
   grafana-storage:
-    driver: local
-
-networks:
-  app-net:
-    driver: bridge
+  influx-data:
+  flink-checkpoints:

@@ -1,0 +1,78 @@
+package com.nurse.stress.prediction;
+
+import com.nurse.stress.prediction.config.JobConfig;
+import com.nurse.stress.prediction.model.ParsedRecord;
+import com.nurse.stress.prediction.pipeline.StressPipeline;
+import com.nurse.stress.prediction.sink.DeadLetterSerializer;
+import com.nurse.stress.prediction.sink.InfluxSink;
+import com.nurse.stress.prediction.source.SensorRecordDeserializer;
+import org.apache.flink.connector.base.DeliveryGuarantee;
+import org.apache.flink.connector.kafka.sink.KafkaSink;
+import org.apache.flink.connector.kafka.source.KafkaSource;
+import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
+import org.apache.flink.streaming.api.CheckpointingMode;
+import org.apache.flink.streaming.api.environment.CheckpointConfig;
+import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.kafka.clients.consumer.OffsetResetStrategy;
+
+/**
+ * Entry point. Wires Kafka in, InfluxDB + dead-letter topics out, around the
+ * processing graph in {@link StressPipeline}.
+ *
+ * Fault tolerance:
+ *  - Exactly-once checkpoints every CHECKPOINT_INTERVAL_MS, stored on a volume
+ *    shared by JobManager and TaskManager (state.checkpoints.dir in compose).
+ *  - Kafka offsets are part of the checkpoint, so after a TaskManager crash the
+ *    job rewinds the source to the checkpointed offsets and window state to the
+ *    matching snapshot: no event is lost or double counted in a window.
+ *  - Offsets are also committed to Kafka on checkpoint; if the whole cluster is
+ *    recreated, the job resumes from the committed offsets instead of the start.
+ *  - Checkpoints are retained on cancellation so the job can be restarted from
+ *    one manually (flink run -s <path>).
+ *  - Restart strategy (fixed delay) is set in the cluster config.
+ */
+public class StressPredictorJob {
+
+    public static void main(String[] args) throws Exception {
+        JobConfig cfg = JobConfig.fromEnv();
+        int windowSeconds = ModelContract.windowSeconds(cfg.predictionUrl, cfg.windowSecondsFallback, 60);
+
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(cfg.parallelism);
+        env.enableCheckpointing(cfg.checkpointIntervalMs, CheckpointingMode.EXACTLY_ONCE);
+        CheckpointConfig cp = env.getCheckpointConfig();
+        cp.setMinPauseBetweenCheckpoints(cfg.checkpointIntervalMs / 2);
+        cp.setCheckpointTimeout(60_000);
+        cp.setTolerableCheckpointFailureNumber(3);
+        cp.setExternalizedCheckpointCleanup(
+                CheckpointConfig.ExternalizedCheckpointCleanup.RETAIN_ON_CANCELLATION);
+
+        KafkaSource<ParsedRecord> source = KafkaSource.<ParsedRecord>builder()
+                .setBootstrapServers(cfg.kafkaBootstrap)
+                .setTopics(cfg.sourceTopic)
+                .setGroupId(cfg.groupId)
+                .setStartingOffsets(OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST))
+                .setDeserializer(new SensorRecordDeserializer())
+                .setProperty("commit.offsets.on.checkpoint", "true")
+                .build();
+
+        StressPipeline.Outputs out = StressPipeline.build(
+                env.fromSource(source, StressPipeline.watermarks(cfg), "kafka-sensor-events")
+                        .uid("kafka-source"),
+                cfg, windowSeconds);
+
+        out.predictions
+                .addSink(new InfluxSink(cfg.influxUrl, cfg.influxDb, cfg.influxBatchSize, cfg.influxFlushIntervalMs))
+                .name("influxdb-sink").uid("influxdb-sink");
+
+        KafkaSink<com.nurse.stress.prediction.model.DeadLetter> dlqSink =
+                KafkaSink.<com.nurse.stress.prediction.model.DeadLetter>builder()
+                        .setBootstrapServers(cfg.kafkaBootstrap)
+                        .setRecordSerializer(new DeadLetterSerializer())
+                        .setDeliveryGuarantee(DeliveryGuarantee.AT_LEAST_ONCE)
+                        .build();
+        out.deadLetters.sinkTo(dlqSink).name("dead-letter-sink").uid("dead-letter-sink");
+
+        env.execute("nurse-stress-prediction (window=" + windowSeconds + "s)");
+    }
+}

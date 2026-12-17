@@ -22,6 +22,8 @@ model (prediction mix, drift).
 
 > **TODO:** no `reports/results.json` yet. It is written by the real training run (`cd ml_model && python -m stress_ml.train --data /path/to/merged_data.csv`), which needs the labelled dataset and runs locally. Until it is committed, the served model is a placeholder trained on synthetic data, and no model scores are shown here.
 
+**End-to-end latency:** TODO: no `reports/e2e_latency.json` yet. It is written by `python scripts/integration_test.py` against the running stack.
+
 **Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #2 29.1 s after the kill. 26 windows / 23,119 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected. Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) ([CI run 50109322735](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50109322735), commit `9d839a6`).
 <!-- RESULTS:END -->
 
@@ -136,7 +138,7 @@ that block is stale; to regenerate it by hand:
 python scripts/update_readme_results.py
 ```
 
-To refresh the recovery result, download the `checkpoint-recovery` artifact of a green CI
+To refresh the latency and recovery results, download the `e2e-reports` artifact of a green CI
 run into `reports/` and run the same script.
 
 ## Testing
@@ -146,7 +148,7 @@ run into `reports/` and run the same script.
 | Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test | `pytest tests` |
 | Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity with Python** | `cd flink-stress-data-processor && mvn verify` |
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
-| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana | `python scripts/integration_test.py` |
+| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured) | `python scripts/integration_test.py` |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
 | Docs | The README results block matches `reports/results.json` and `reports/checkpoint_recovery.json` | `python scripts/update_readme_results.py --check` |
 

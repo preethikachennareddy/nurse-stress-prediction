@@ -10,12 +10,21 @@ Run the stack with a higher malformed rate so the DLQ check is quick:
     python scripts/integration_test.py
 """
 import json
+import math
 import os
 import sys
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, GRAFANA, KAFKA, fail, get_json, influx, log, prom, running_job,  # noqa: E402
-                    wait_for)
+from common import (API, GRAFANA, KAFKA, fail, get_json, influx, log, prom, run_source,  # noqa: E402
+                    running_job, wait_for)
+import latency  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WARMUP_WINDOWS = 2        # per nurse; they hold events queued while the job was starting
+MIN_STEADY_WINDOWS = 10   # per nurse, after warm-up
+MAX_P95_MS = float(os.environ.get("E2E_P95_MAX_MS", "30000"))  # sanity bound, not an SLO
+P95_QUERY = 'max(flink_taskmanager_job_task_operator_stressE2eLatencyMs{quantile="0.95"})'
 
 
 def dead_letters(min_count, timeout_s):
@@ -29,6 +38,55 @@ def dead_letters(min_count, timeout_s):
             break
     c.close()
     return seen
+
+
+def _finite(v):
+    return v is not None and math.isfinite(v)
+
+
+def measure_latency(window_s, out=os.path.join(ROOT, "reports", "e2e_latency.json")):
+    """Steady-state end-to-end latency from InfluxDB, cross-checked with the Flink histogram.
+
+    Fails instead of logging NaN: the Prometheus p95 is NaN until the histogram has
+    a sample *and* Prometheus has scraped it (every 5 s), so it must be waited for.
+    """
+    def per_nurse():
+        rows = influx('SELECT "e2e_latency_ms" FROM stress_predictions GROUP BY "id"')
+        steady = latency.steady_state(rows, WARMUP_WINDOWS)
+        return steady if steady and min(len(v) for v in steady.values()) >= MIN_STEADY_WINDOWS else None
+
+    speed = float(os.environ.get("REPLAY_SPEED", "1") or 1)
+    timeout = int((WARMUP_WINDOWS + MIN_STEADY_WINDOWS + 2) * window_s / speed) + 120
+    steady = wait_for(f">= {MIN_STEADY_WINDOWS} steady-state windows per nurse", per_nurse, timeout, every_s=5)
+    summary = latency.summarize(steady)
+
+    def finite_flink_p95():
+        v = prom(P95_QUERY)
+        return v if _finite(v) else None
+
+    flink_p95 = wait_for("finite Flink p95 in Prometheus", finite_flink_p95, 60)
+    result = {
+        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "measure": "Kafka timestamp of a window's newest event -> prediction at the InfluxDB sink",
+        "window_seconds": window_s,
+        "replay_speed": speed,
+        "warmup_windows_per_nurse": WARMUP_WINDOWS,
+        **summary,
+        "flink_histogram_p95_ms": flink_p95,
+        "flink_histogram_note": "includes warm-up windows and sink batching (<= 1 s)",
+        "source": run_source(),
+    }
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(result, fh, indent=2)
+    log(f"steady-state e2e latency over {summary['windows']} windows: p50 {summary['p50_ms']:.0f} ms, "
+        f"p95 {summary['p95_ms']:.0f} ms, max {summary['max_ms']:.0f} ms "
+        f"(Flink histogram p95 incl. warm-up: {flink_p95:.0f} ms)")
+    if not _finite(summary["p95_ms"]) or summary["p95_ms"] <= 0:
+        fail(f"steady-state p95 is not a positive number: {summary['p95_ms']}")
+    if summary["p95_ms"] > MAX_P95_MS:
+        fail(f"steady-state p95 {summary['p95_ms']:.0f} ms is above the {MAX_P95_MS:.0f} ms sanity bound")
+    return result
 
 
 def main():
@@ -64,8 +122,7 @@ def main():
              lambda: (prom("sum(flink_taskmanager_job_task_operator_stressEventsValid)") or 0) > 0, 90)
     wait_for("API metrics in Prometheus",
              lambda: (prom("sum(stress_predictions_total)") or 0) > 0, 90)
-    p95 = prom('max(flink_taskmanager_job_task_operator_stressE2eLatencyMs{quantile="0.95"})')
-    log(f"p95 end-to-end latency: {p95} ms")
+    measure_latency(model["window_seconds"])
 
     dash = get_json(f"{GRAFANA}/api/search?query=", auth="admin:admin")
     titles = {d["title"] for d in dash}

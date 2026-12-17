@@ -29,6 +29,12 @@ RESULTS = {
     "importance": {"permutation_by_signal": {"EDA": 0.031, "HR": 0.012, "TEMP": 0.054, "ACC": -0.002}},
     "model_version": "lgbm-w30-20261217-abcdef12",
 }
+LATENCY = {
+    "checked_at": "2026-12-17T17:30:00+00:00", "window_seconds": 30, "replay_speed": 4.0,
+    "warmup_windows_per_nurse": 2, "windows": 20, "p50_ms": 2950.0, "p95_ms": 3410.0, "max_ms": 3620.0,
+    "source": {"kind": "github-actions", "run_id": 456, "commit": "abcdef123456",
+               "run_url": "https://github.com/o/r/actions/runs/456"},
+}
 RECOVERY = {
     "checked_at": "2026-12-17T17:10:49+00:00", "window_seconds": 30, "valid_events_in_topic": 24621,
     "windows_compared": 26, "events_in_compared_windows": 23119, "missing_windows": 0, "count_mismatches": 0,
@@ -40,7 +46,7 @@ RECOVERY = {
 
 
 def test_renders_every_number_from_the_sources():
-    block = urr.render(RESULTS, RECOVERY)
+    block = urr.render(RESULTS, RECOVERY, LATENCY)
     assert block.startswith(urr.START) and block.endswith(urr.END)
     assert "| Random row split (the original setup, leaks near-duplicate rows) | 0.912 |" in block
     assert "| Held-out nurses | 0.401 |" in block
@@ -53,12 +59,14 @@ def test_renders_every_number_from_the_sources():
     assert "restored from checkpoint #2 29.1 s after the kill" in block
     assert "26 windows / 23,119 events" in block and "0 missing, 0 mismatched, 0 unexpected" in block
     assert "[CI run 123](https://github.com/o/r/actions/runs/123), commit `9d839a6`" in block
+    assert ("p50 3.0 s, p95 3.4 s, max 3.6 s over 20 windows of 30 s, replayed at 4x real time" in block)
+    assert "first 2 windows per nurse" in block and "[CI run 456]" in block
     assert "TODO" not in block and "Synthetic" not in block
 
 
 def test_missing_sources_give_a_todo_not_numbers():
-    block = urr.render(None, None)
-    assert block.count("TODO") == 2
+    block = urr.render(None, None, None)
+    assert block.count("TODO") == 3
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 
@@ -77,7 +85,8 @@ def test_check_fails_when_stale_and_passes_after_update(tmp_path, capsys):
     res, rec = tmp_path / "results.json", tmp_path / "rec.json"
     res.write_text(json.dumps(RESULTS))
     rec.write_text(json.dumps(RECOVERY))
-    args = ["--readme", str(readme), "--results", str(res), "--recovery", str(rec)]
+    args = ["--readme", str(readme), "--results", str(res), "--recovery", str(rec),
+            "--latency", str(tmp_path / "missing.json")]
     assert urr.main(["--check", *args]) == 1
     assert "out of date" in capsys.readouterr().out
     assert urr.main(args) == 0

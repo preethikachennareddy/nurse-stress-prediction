@@ -1,0 +1,20 @@
+{
+  "checked_at": "2026-12-17T17:10:49+00:00",
+  "window_seconds": 30,
+  "valid_events_in_topic": 24621,
+  "windows_compared": 26,
+  "events_in_compared_windows": 23119,
+  "missing_windows": 0,
+  "count_mismatches": 0,
+  "unexpected_windows": 0,
+  "restored_checkpoint_id": 2,
+  "taskmanager_down_seconds": 20,
+  "kill_to_restored_seconds": 29.1,
+  "passed": true,
+  "source": {
+    "kind": "github-actions",
+    "run_id": 50109322735,
+    "commit": "9d839a6487a2982093fbe10c804d389f2f6d26a8",
+    "run_url": "https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50109322735"
+  }
+}

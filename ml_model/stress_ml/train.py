@@ -310,6 +310,17 @@ def main(argv=None) -> None:
     p.add_argument("--cache-dir", default=os.path.join(HERE, ".cache"))
     args = p.parse_args(argv)
     run(args)
+    update_readme(args.report_dir)
+
+
+def update_readme(report_dir: str) -> None:
+    """After a run that wrote the repository's reports/, refresh the README results block."""
+    root = os.path.dirname(HERE)
+    if os.path.abspath(report_dir) != os.path.join(root, "reports"):
+        return
+    import subprocess
+    script = os.path.join(root, "scripts", "update_readme_results.py")
+    subprocess.run([sys.executable, script], check=False)
 
 
 if __name__ == "__main__":

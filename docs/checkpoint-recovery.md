@@ -11,7 +11,9 @@ LATE_RATE=0 MALFORMED_RATE=0.01 docker compose up -d --build
 python scripts/checkpoint_recovery_test.py      # needs: pip install -r data/requirements.txt
 ```
 
-The result is written to `reports/checkpoint_recovery.json`.
+The result is written to `reports/checkpoint_recovery.json`, with a `source` field naming the
+CI run and commit it came from. CI uploads it as the `checkpoint-recovery` artifact; the
+committed copy feeds the recovery line in the README (`scripts/update_readme_results.py`).
 
 ## What the job does to survive a crash
 

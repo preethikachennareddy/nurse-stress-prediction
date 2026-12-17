@@ -19,6 +19,19 @@
     <junit.version>5.10.3</junit.version>
   </properties>
 
+  <!-- Keep every Jackson module on one version (avro otherwise drags in an older jackson-core) -->
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.fasterxml.jackson</groupId>
+        <artifactId>jackson-bom</artifactId>
+        <version>${jackson.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <dependencies>
     <!-- Provided by the Flink runtime: not shaded into the job jar -->
     <dependency>

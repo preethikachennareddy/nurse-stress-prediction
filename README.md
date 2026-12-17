@@ -22,9 +22,9 @@ model (prediction mix, drift).
 
 > **TODO:** no `reports/results.json` yet. It is written by the real training run (`cd ml_model && python -m stress_ml.train --data /path/to/merged_data.csv`), which needs the labelled dataset and runs locally. Until it is committed, the served model is a placeholder trained on synthetic data, and no model scores are shown here.
 
-**End-to-end latency:** TODO: no `reports/e2e_latency.json` yet. It is written by `python scripts/integration_test.py` against the running stack.
+**End-to-end latency (steady state):** p50 1.5 s, p95 1.6 s, max 1.6 s over 20 windows of 30 s, replayed at 4x real time; measured from the Kafka timestamp of a window's newest event to its prediction reaching InfluxDB, after dropping the first 2 windows per nurse (startup backlog). Source: [`reports/e2e_latency.json`](reports/e2e_latency.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
 
-**Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #2 29.1 s after the kill. 26 windows / 23,119 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected. Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) ([CI run 50109322735](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50109322735), commit `9d839a6`).
+**Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #8 27.1 s after the kill. 42 windows / 39,183 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected. Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
 <!-- RESULTS:END -->
 
 ## Highlights

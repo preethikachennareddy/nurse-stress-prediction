@@ -46,7 +46,7 @@ RECOVERY = {
 
 
 def test_renders_every_number_from_the_sources():
-    block = urr.render(RESULTS, RECOVERY, LATENCY)
+    block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False))
     assert block.startswith(urr.START) and block.endswith(urr.END)
     assert "| Random row split (the original setup, leaks near-duplicate rows) | 0.912 |" in block
     assert "| Held-out nurses | 0.401 |" in block
@@ -66,7 +66,7 @@ def test_renders_every_number_from_the_sources():
 
 def test_missing_sources_give_a_todo_not_numbers():
     block = urr.render(None, None, None)
-    assert block.count("TODO") == 3
+    assert block.count("TODO") == 4
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 
@@ -108,3 +108,24 @@ def test_rejects_malformed_markers(text):
 
 def test_repo_readme_is_up_to_date():
     assert urr.main(["--check"]) == 0
+
+
+def _baseline(adopt, synthetic=False):
+    return {
+        "preregistered_warmup_minutes": 30, "synthetic_data": synthetic,
+        "by_warmup_minutes": {"30": {"absolute": {"macro_f1": 0.4012}, "relative": {"macro_f1": 0.3861},
+                                     "absolute+relative": {"macro_f1": 0.3954}}},
+        "decision": {"adopt": adopt, "best_feature_set": "absolute+relative", "nurses_improved": 6, "nurses": 15,
+                     "rule": "gain >= 0.01 and more than half of nurses improve, at the pre-registered 30 min warm-up"},
+    }
+
+
+def test_baseline_line_reports_negative_results_plainly():
+    block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False))
+    assert "**Personalised baselines (experiment, not adopted (negative result)):**" in block
+    assert "held-out macro-F1 0.395 (absolute+relative) vs 0.401 (absolute), better for 6/15 nurses" in block
+    assert "Synthetic" not in block
+    assert "experiment, adopted" in urr.render(None, None, None, baseline=_baseline(adopt=True))
+    assert "**Synthetic data, not a real result.**" in urr.render(
+        None, None, None, baseline=_baseline(adopt=False, synthetic=True))
+    assert "python -m stress_ml.baseline" in urr.render(None, None, None, baseline=None)

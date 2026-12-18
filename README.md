@@ -22,6 +22,8 @@ model (prediction mix, drift).
 
 > **TODO:** no `reports/results.json` yet. It is written by the real training run (`cd ml_model && python -m stress_ml.train --data /path/to/merged_data.csv`), which needs the labelled dataset and runs locally. Until it is committed, the served model is a placeholder trained on synthetic data, and no model scores are shown here.
 
+**Personalised baselines (experiment):** TODO: no `reports/baseline_experiment.json` yet. It needs the labelled dataset: `cd ml_model && python -m stress_ml.baseline --data /path/to/merged_data.csv`.
+
 **End-to-end latency (steady state):** p50 1.5 s, p95 1.6 s, max 1.6 s over 20 windows of 30 s, replayed at 4x real time; measured from the Kafka timestamp of a window's newest event to its prediction reaching InfluxDB, after dropping the first 2 windows per nurse (startup backlog). Source: [`reports/e2e_latency.json`](reports/e2e_latency.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
 
 **Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #8 27.1 s after the kill. 42 windows / 39,183 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected. Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
@@ -120,6 +122,20 @@ in Flink.
 
 Full results, figures and per-nurse scores: **[`reports/model_report.md`](reports/model_report.md)**.
 
+**Personalised baselines (experiment).** Hypothesis: stress shows up as a change from a
+nurse's own normal. `stress_ml/baseline.py` turns each window feature into a z-score against
+that nurse's running mean and std (Welford) over **earlier** windows only, with a warm-up
+(z = 0 until the baseline holds 30 min of windows), and compares absolute, relative and both
+feature sets under leave-one-nurse-out CV. Whether Flink gets per-nurse baseline state is
+decided by a rule fixed before the real run: at least +0.01 held-out macro-F1 **and** better
+for more than half of the nurses. Run it alone (minutes, no CNN):
+
+```bash
+cd ml_model
+python -m stress_ml.baseline --data /path/to/merged_data.csv   # writes reports/baseline_experiment.json
+python ../scripts/update_readme_results.py
+```
+
 Reproduce (the dataset is too big for the repo; the CNN's cross-validation takes most of the time):
 
 ```bash
@@ -145,7 +161,7 @@ run into `reports/` and run the same script.
 
 | Layer | What | Command |
 |---|---|---|
-| Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test | `pytest tests` |
+| Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test, personalised baselines (no look-ahead, warm-up, decision rule) | `pytest tests` |
 | Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity with Python** | `cd flink-stress-data-processor && mvn verify` |
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
 | End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured) | `python scripts/integration_test.py` |

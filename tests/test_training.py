@@ -13,13 +13,18 @@ def test_training_pipeline_exports_servable_model(tmp_path):
     out, rep = tmp_path / "artifacts", tmp_path / "reports"
     r = train.run(argparse.Namespace(
         data=None, synthetic=True, windows=[30], deploy_window=None, folds=3, no_cnn=True, cnn_epochs=1,
-        row_sample=20_000, max_rows=None, seed=1, out=str(out), report_dir=str(rep),
+        row_sample=20_000, max_rows=None, seed=1, out=str(out), report_dir=str(rep), baseline_warmups=[1],
         cache_dir=str(tmp_path / "cache")))
     md = json.loads((out / "metadata.json").read_text())
     assert md["feature_names"] == list(FEATURE_NAMES)
     assert md["window_seconds"] == 30 and md["model_version"].startswith("SYNTHETIC-")
     assert abs(sum(md["reference"]["class_share"]) - 1) < 1e-9
     assert (out / "model.txt").exists() and (rep / "model_report.md").exists()
+    # Personalised-baseline experiment ran, was written, and is in the report.
+    be = json.loads((rep / "baseline_experiment.json").read_text())
+    assert be["synthetic_data"] is True and set(be["by_warmup_minutes"]) == {"1", "30"}
+    assert be["by_warmup_minutes"]["1"]["share_scored_with_baseline"] > 0.5
+    assert "## 5. Personalised baselines" in (rep / "model_report.md").read_text()
     # The random split must look better than the nurse split: that is the leakage we report.
     assert r["row_level"]["random_split"]["macro_f1"] > r["row_level"]["nurse_split"]["macro_f1"]
     # The README generator understands what training writes.

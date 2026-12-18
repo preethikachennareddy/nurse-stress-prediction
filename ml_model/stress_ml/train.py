@@ -13,12 +13,16 @@ Run from the ml_model/ directory. Steps:
  2. Window-size ablation for LightGBM on the streaming feature set, with
     leave-one-nurse-out (LONO) cross-validation.
  3. LightGBM vs Random Forest vs 1D-CNN (PyTorch) at the chosen window size.
+ 3b. Personalised-baseline experiment (stress_ml/baseline.py): the same LONO
+    CV with features relative to each nurse's running baseline, and a decision
+    against a rule fixed in advance. Does not change the served model.
  4. Feature importance: permutation importance on held-out nurses (single
     features and whole signals) and SHAP values from the final model.
  5. Train the final LightGBM on all nurses and export it for serving:
     artifacts/model.txt, artifacts/metadata.json (feature contract, window
     size, CV metrics, drift reference distributions).
- 6. Write reports/model_report.md, reports/results.json and SVG figures.
+ 6. Write reports/model_report.md, reports/results.json, reports/baseline_experiment.json
+    and SVG figures.
 """
 from __future__ import annotations
 
@@ -142,13 +146,13 @@ def run(args) -> dict:
     }
 
     # 1. Row-level: random split vs nurse split
-    log("step 1/6: original row-level model, random split vs nurse split")
+    log("step 1/7: original row-level model, random split vs nurse split")
     results["row_level"] = row_level_comparison(df, args.row_sample, folds, args.seed)
     log(f"  random split macro-F1 {results['row_level']['random_split']['macro_f1']:.3f} | "
         f"nurse split {results['row_level']['nurse_split']['macro_f1']:.3f}")
 
     # 2. Window ablation
-    log(f"step 2/6: window ablation {args.windows} with LightGBM ({cv_name})")
+    log(f"step 2/7: window ablation {args.windows} with LightGBM ({cv_name})")
     win_tables, ablation = {}, {}
     for w in args.windows:
         wt = windowed_features(df, w)
@@ -178,7 +182,7 @@ def run(args) -> dict:
     g = wt["id"].to_numpy()
 
     # 3. Model comparison at the deploy window
-    log("step 3/6: model comparison")
+    log("step 3/7: model comparison")
     models = {}
     groups_cols = {c: [f"{c.lower()}_{s}" for s in ("mean", "std", "min", "max")] for c in CHANNELS}
     single_cols = {f: [f] for f in FEATURE_NAMES}
@@ -223,15 +227,25 @@ def run(args) -> dict:
             f"per-nurse {m['per_nurse_macro_f1_mean']:.3f} ± {m['per_nurse_macro_f1_std']:.3f}")
     results["models"] = models
 
+    # 3b. Personalised baselines (experiment; the served features are unchanged)
+    if getattr(args, "baseline_warmups", None):
+        from .baseline import run_experiment, write_json
+        log(f"step 4/7: personalised-baseline experiment, warm-ups {args.baseline_warmups} min")
+        all_windows = windowed_features(df, w)  # every full window, labelled or not, builds the baseline
+        results["personal_baseline"] = run_experiment(all_windows, w, lambda: lgbm(args.seed),
+                                                      args.baseline_warmups, folds, log=log)
+        write_json(results["personal_baseline"], args.report_dir, synthetic=args.synthetic)
+        log(f"  decision: {results['personal_baseline']['decision']['reason']}")
+
     # 4. Importance
-    log("step 4/6: feature importance")
+    log("step 5/7: feature importance")
     results["importance"] = {
         "permutation_by_signal": {k: float(np.mean([d[k] for d in perm_signal])) for k in groups_cols},
         "permutation_by_feature": {k: float(np.mean([d[k] for d in perm_feature])) for k in single_cols},
     }
 
     # 5. Final model
-    log("step 5/6: final model on all nurses")
+    log("step 6/7: final model on all nurses")
     final = lgbm(args.seed).fit(x, y)
     booster = final.booster_
     sample = x.sample(min(5000, len(x)), random_state=args.seed)
@@ -256,7 +270,7 @@ def run(args) -> dict:
     results["elapsed_minutes"] = round((time.time() - t0) / 60, 1)
 
     # 6. Report
-    log("step 6/6: report")
+    log("step 7/7: report")
     from .report import write_report
     with open(os.path.join(args.report_dir, "results.json"), "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2)
@@ -283,6 +297,9 @@ def print_summary(r: dict) -> None:
         print(f"  {name:<15} macro-F1 {m['macro_f1']:.3f}  acc {m['accuracy']:.3f}  bal-acc "
               f"{m['balanced_accuracy']:.3f}  per-nurse {m['per_nurse_macro_f1_mean']:.3f} ± "
               f"{m['per_nurse_macro_f1_std']:.3f}")
+    if "personal_baseline" in r:
+        print("personalised baselines: " + r["personal_baseline"]["decision"]["reason"] + " -> "
+              + ("ADOPT" if r["personal_baseline"]["decision"]["adopt"] else "do not adopt"))
     imp = r["importance"]["permutation_by_signal"]
     print("signal importance (macro-F1 drop): " + ", ".join(
         f"{k}={v:.3f}" for k, v in sorted(imp.items(), key=lambda kv: -kv[1])))
@@ -301,6 +318,8 @@ def main(argv=None) -> None:
     p.add_argument("--deploy-window", type=int, help="force the served window size (seconds)")
     p.add_argument("--folds", type=int, default=0, help="GroupKFold folds (default 0 = leave-one-nurse-out)")
     p.add_argument("--no-cnn", action="store_true")
+    p.add_argument("--baseline-warmups", type=int, nargs="*", default=[10, 30, 60],
+                   help="warm-ups (minutes) for the personalised-baseline experiment; none to skip it")
     p.add_argument("--cnn-epochs", type=int, default=15)
     p.add_argument("--row-sample", type=int, default=500_000, help="rows for the row-level comparison")
     p.add_argument("--max-rows", type=int, help="read only the first N rows (debugging)")

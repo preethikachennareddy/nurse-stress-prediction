@@ -224,7 +224,11 @@ def write_report(r: dict, report_dir: str) -> None:
     shap = sorted(r["importance"]["shap_mean_abs"].items(), key=lambda kv: -kv[1])[:8]
     lines += ["", f"![importance]({figs['importance']})", "",
               "Top features by mean |SHAP| in the final model: " + ", ".join(f"`{k}`" for k, _ in shap) + ".",
-              "", "## Reproduce", "", "```bash", "cd ml_model", "pip install -r requirements.txt",
+              ""]
+    if "personal_baseline" in r:
+        from .baseline import report_lines
+        lines += report_lines(r["personal_baseline"], synthetic=r["dataset"]["synthetic"])
+    lines += ["## Reproduce", "", "```bash", "cd ml_model", "pip install -r requirements.txt",
               "python -m stress_ml.train --data /path/to/merged_data.csv", "```", ""]
     with open(os.path.join(report_dir, "model_report.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))

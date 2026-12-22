@@ -143,7 +143,7 @@ def main():
         first_point_s = round(time.time() - t0, 1)
         versions = {r["model_version"] for r in q('SELECT "model_version" FROM stress_predictions LIMIT 50')}
         if versions != {model["model_version"]}:
-            fail(f"windows scored by {versions}, the API serves {model['version']}")
+            fail(f"windows scored by {versions}, the API serves {model['model_version']}")
         cps = wait("2 completed checkpoints", lambda: (lambda c: c if c and c["counts"]["completed"] >= 2 else None)(
             rest.get(f"/jobs/{job_id}/checkpoints")[1]), 180)
         dlq = kubectl("exec", "kafka-0", "--", "kafka-get-offsets", "--bootstrap-server", "localhost:9092",
@@ -155,20 +155,23 @@ def main():
         def total():
             return sum(r["count"] for r in q('SELECT count("n_events") FROM stress_predictions'))
 
-        # 4. TaskManager pod deleted
+        def running_since(t_ms):
+            """The job is RUNNING and got there after t_ms (i.e. it went through a restart)."""
+            body = rest.get(f"/jobs/{job_id}")[1] or {}
+            return body.get("state") == "RUNNING" and (body.get("timestamps") or {}).get("RUNNING", 0) > t_ms
+
+        # 4. TaskManager pod deleted: the job must restart, then write windows it had not written.
         tms = pods("taskmanager")
-        before = total()
         t_kill = time.time()
         kubectl("delete", "pod", *tms, "--wait=false")
         wait("a new TaskManager pod", lambda: set(pods("taskmanager")) - set(tms), 240)
-        wait("job RUNNING after the TaskManager loss", lambda: rest.get(f"/jobs/{job_id}")[1]["state"] == "RUNNING",
-             240)
-        wait("new windows after the TaskManager loss", lambda: total() > before, 300)
+        wait("job restarted and RUNNING after the TaskManager loss", lambda: running_since(t_kill * 1000), 240)
+        after_restart = total()
+        wait("new windows after the TaskManager loss", lambda: total() > after_restart, 300)
         tm_recovery_s = round(time.time() - t_kill, 1)
 
         # 5. JobManager pod deleted (Kubernetes HA)
         jms = pods("jobmanager")
-        before = total()
         t_kill = time.time()
         kubectl("delete", "pod", *jms, "--wait=false")
         rest.restart()
@@ -178,8 +181,11 @@ def main():
                    300)
         restored = wait("a checkpoint restored by the new JobManager",
                         lambda: (rest.get(f"/jobs/{job_id}/checkpoints")[1].get("latest") or {}).get("restored"), 180)
-        wait("new windows after the JobManager loss", lambda: total() > before, 300)
+        after_restart = total()
+        wait("new windows after the JobManager loss", lambda: total() > after_restart, 300)
         jm_recovery_s = round(time.time() - t_kill, 1)
+        wait("the operator reports the job RUNNING again",
+             lambda: deployment_status()[:2] == ("STABLE", "RUNNING"), 300, every=5)
         lifecycle, state, job_id_after = deployment_status()
         if job_id_after != job_id:
             fail(f"job id changed {job_id} -> {job_id_after}: the job restarted from scratch, not from HA state")
@@ -194,7 +200,8 @@ def main():
             "job_state": state,
             "seconds_to_job_running": running_s,
             "seconds_to_first_windows": first_point_s,
-            "nurses_scored": len(rows),
+            "nurses_scored_at_first_check": len(rows),
+            "windows_scored": total(),
             "sites_scored": sorted({r["site"] for r in rows}),
             "model_version": model["model_version"],
             "checkpoints_completed": cps["counts"]["completed"],

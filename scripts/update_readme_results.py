@@ -304,10 +304,12 @@ def k8s_section(d: Optional[dict], src: str) -> list:
     return [
         f"**Kubernetes ({verdict}):** Helm chart plus the Flink Kubernetes Operator in kind ({d['kubernetes']}): "
         f"job RUNNING {d['seconds_to_job_running']} s after the smoke test started, windows from "
-        f"{d['nurses_scored']} nurses at {len(d['sites_scored'])} sites, {d['checkpoints_completed']} checkpoints. "
-        f"TaskManager pod deleted: new windows after {tm['seconds_to_new_windows']} s. JobManager pod deleted: "
-        f"same job resumed from checkpoint {jm['restored_checkpoint_id']} (Kubernetes HA), new windows after "
-        f"{jm['seconds_to_new_windows']} s. Source: [`{src}`]({src}) ({_where(d)}).",
+        f"both sites ({', '.join(d['sites_scored'])}), {d['checkpoints_completed']} checkpoints, "
+        f"{d['windows_scored']} windows in all. "
+        f"TaskManager pod deleted: job restarted, new windows {tm['seconds_to_new_windows']} s after the delete. "
+        f"JobManager pod deleted: "
+        f"same job resumed from checkpoint {jm['restored_checkpoint_id']} (Kubernetes HA), new windows "
+        f"{jm['seconds_to_new_windows']} s after the delete. Source: [`{src}`]({src}) ({_where(d)}).",
     ]
 
 

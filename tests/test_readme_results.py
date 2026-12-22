@@ -249,12 +249,13 @@ def test_backfill_line_comes_from_the_backfill_report():
 
 
 K8S = {"checked_at": "2026-12-22T11:00:00+00:00", "source": {"kind": "local"}, "passed": True,
-       "kubernetes": "v1.31.4", "seconds_to_job_running": 41.5, "nurses_scored": 12, "sites_scored": ["ward-a", "ward-b"],
+       "kubernetes": "v1.31.4", "seconds_to_job_running": 41.5, "windows_scored": 40, "sites_scored": ["ward-a", "ward-b"],
        "checkpoints_completed": 3, "taskmanager_pod_deleted": {"seconds_to_new_windows": 52.1},
        "jobmanager_pod_deleted": {"seconds_to_new_windows": 77.3, "restored_checkpoint_id": 9}}
 
 
 def test_k8s_line_comes_from_the_smoke_report():
     block = urr.render(None, None, k8s=K8S)
-    assert "in kind (v1.31.4): job RUNNING 41.5 s" in block and "12 nurses at 2 sites, 3 checkpoints" in block
-    assert "new windows after 52.1 s" in block and "resumed from checkpoint 9" in block and "after 77.3 s" in block
+    assert "in kind (v1.31.4): job RUNNING 41.5 s" in block and "3 checkpoints, 40 windows in all" in block
+    assert "new windows 52.1 s after the delete" in block and "resumed from checkpoint 9" in block
+    assert "new windows 77.3 s after the delete" in block

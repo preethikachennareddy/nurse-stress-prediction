@@ -13,3 +13,4 @@ supersedes the old one, not by editing it.
 | [0005](0005-at-least-once-idempotent-sinks.md) | At-least-once delivery into idempotent sinks | Accepted |
 | [0006](0006-model-registry-and-hot-reload.md) | MLflow registry, file hand-off to serving, hot reload with a fixed contract | Accepted |
 | [0007](0007-schema-registry-backward.md) | Schema Registry with BACKWARD compatibility; the deserializer never throws | Accepted |
+| [0008](0008-backfill-from-source.md) | Backfill by recomputing affected windows from the source topic, idempotently | Accepted |

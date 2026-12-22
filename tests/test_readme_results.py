@@ -71,7 +71,7 @@ def test_throughput_line_names_the_highest_load_that_kept_up():
 
 def test_renders_every_number_from_the_sources():
     block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False), benchmark=BENCHMARK,
-                       drills=DRILLS, lifecycle=LIFECYCLE, schema=SCHEMA,
+                       drills=DRILLS, lifecycle=LIFECYCLE, schema=SCHEMA, backfill=BACKFILL,
                        coverage={"checked_at": "2026-12-22T09:00:00+00:00", "source": {"kind": "local"}, "python": {"line_percent": 80.0, "lines": 10},
                                  "java": {"line_percent": 70.0, "lines": 10, "branch_percent": 60.0}})
     assert block.startswith(urr.START) and block.endswith(urr.END)
@@ -93,7 +93,7 @@ def test_renders_every_number_from_the_sources():
 
 def test_missing_sources_give_a_todo_not_numbers():
     block = urr.render(None, None, None)
-    assert block.count("TODO") == 11
+    assert block.count("TODO") == 12
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 
@@ -232,3 +232,17 @@ def test_coverage_badges_come_from_the_coverage_report():
     assert "https://img.shields.io/badge/Python_coverage-80.2%25-green" in block
     assert "https://img.shields.io/badge/Java_coverage-77.3%25-yellow" in block
     assert "Python 80.2% of 3,225 lines; Java 77.3% of 973 lines (67.7% of branches)" in block
+
+
+BACKFILL = {"checked_at": "2026-12-22T09:24:21+00:00", "source": {"kind": "local"}, "passed": True,
+         "late_window": {"n_events_flink": 40, "late_events": 20, "n_events_after_backfill": 60},
+         "prediction_failed_windows": 8, "prediction_failed_windows_filled": 8,
+         "run1": {"outcome": {"written_missing": 8, "written_incomplete": 1}, "seconds": 4.6},
+         "run2": {"windows_written": 0}}
+
+
+def test_backfill_line_comes_from_the_backfill_report():
+    block = urr.render(None, None, backfill=BACKFILL)
+    assert "scored with 40 events got 20 more" in block and "with all 60 (one point, not two)" in block
+    assert "filled the 8 of 8 windows" in block and "9 windows written in 4.6 s" in block
+    assert "second run: 0 written (idempotent)" in block

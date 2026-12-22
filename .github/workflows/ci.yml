@@ -126,9 +126,11 @@ jobs:
         run: python scripts/runbook_drills.py
       - name: Checkpoint recovery test (kill TaskManager mid-stream)
         run: python scripts/checkpoint_recovery_test.py
+      - name: Backfill (late events and failed predictions re-scored, twice, idempotent)
+        run: python scripts/backfill_test.py
       - name: Results
         if: always()
-        run: cat reports/e2e_latency.json reports/schema_evolution.json reports/model_lifecycle.json reports/runbook_drills.json reports/checkpoint_recovery.json || true
+        run: cat reports/e2e_latency.json reports/schema_evolution.json reports/model_lifecycle.json reports/runbook_drills.json reports/checkpoint_recovery.json reports/backfill.json || true
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4

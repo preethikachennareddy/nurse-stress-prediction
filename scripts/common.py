@@ -1,12 +1,14 @@
 """Small helpers shared by the end-to-end scripts (stdlib + kafka-python + avro only)."""
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 
 API = "http://localhost:8000"
 FLINK = "http://localhost:8081"
@@ -150,3 +152,42 @@ def _head_commit():
             return json.load(fh)["pull_request"]["head"]["sha"]
     except (KeyError, OSError, ValueError, TypeError):
         return os.environ.get("GITHUB_SHA", "")
+
+
+# Event validation: the same rules as EventValidator.java (ids, ranges, timestamp format).
+NURSE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+SITE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+DEFAULT_SITE = "default"
+RANGES = {"X": (-128, 128), "Y": (-128, 128), "Z": (-128, 128), "EDA": (0, 100), "HR": (25, 250),
+          "TEMP": (15, 45)}
+
+
+def parse_ts(s):
+    base, _, frac = s.partition(".")
+    frac = (frac + "000000")[:6]
+    dt = datetime.strptime(f"{base}.{frac}", "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1000)
+
+
+def valid_event(rec):
+    """Same rules as EventValidator.java. Returns (id, event_time_ms) or None."""
+    v = validated(rec)
+    return (v[1], v[2]) if v else None
+
+
+def validated(rec):
+    """Same rules as EventValidator.java. Returns (site, id, event_time_ms) or None."""
+    site = rec.get("site")
+    if site is not None and not SITE_ID.match(site):
+        return None
+    if not rec.get("id") or not NURSE_ID.match(rec["id"]) or not rec.get("datetime"):
+        return None
+    try:
+        ts = parse_ts(rec["datetime"])
+    except ValueError:
+        return None
+    for k, (lo, hi) in RANGES.items():
+        v = rec.get(k)
+        if v is None or v != v or not lo <= v <= hi:
+            return None
+    return site or DEFAULT_SITE, rec["id"], ts

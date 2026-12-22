@@ -14,7 +14,8 @@ select = ["E", "F", "W", "I", "B"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["api", "stress_ml", "replay", "producer", "schema_registry", "register_schemas", "common"]
+known-first-party = ["api", "stress_ml", "replay", "producer", "schema_registry", "register_schemas", "common",
+                     "backfill", "latency", "coverage_summary", "update_readme_results", "promote_model"]
 
 [tool.mypy]
 # Strict on the service code: the API and the shared registry client / wire format.

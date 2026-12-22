@@ -10,7 +10,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import promote_model  # noqa: E402
-
 from api.app import main  # noqa: E402
 from api.app.registry import ModelStore, fingerprint  # noqa: E402
 

@@ -164,6 +164,15 @@ docker compose exec kafka kafka-console-consumer --bootstrap-server localhost:90
 
 Dead letters keep the original bytes (`payload`), so fixed data can be replayed later.
 
+**Repair what can be repaired** once the cause is fixed. This covers `late_event`,
+`prediction_failed` and `schema_registry_unavailable`; bad data is counted, never replayed.
+Each affected window is rebuilt from `stress-topic` and re-scored, and the run is safe to repeat:
+```bash
+python scripts/backfill.py --dry-run          # what would be written
+python scripts/backfill.py                    # write; reports/backfill.json has the outcome
+python scripts/backfill.py --since-ms <ms>    # only dead letters / late events since then
+```
+
 ## 6. Wrong or changed model
 
 **You see:** after a promotion, *Pipeline health* → "Predicted class share" jumps, or the

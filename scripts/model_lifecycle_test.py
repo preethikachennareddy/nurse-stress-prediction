@@ -35,7 +35,6 @@ from common import API, fail, get_json, influx, log, prom, run_source, running_j
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "ml_model"))
 import promote_model  # noqa: E402
-
 from stress_ml import tracking  # noqa: E402
 
 MODELS = os.path.join(ROOT, "models")

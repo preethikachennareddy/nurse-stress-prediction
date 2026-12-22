@@ -42,7 +42,7 @@ Unit-test line coverage: Python 79.6% of 3,289 lines; Java 77.3% of 973 lines (6
 
 **Backfill (passed):** a window Flink had scored with 40 events got 20 more after the allowed lateness; the backfill rebuilt it from Kafka with all 60 (one point, not two), and filled the 10 of 10 windows the API-down drill had dead-lettered. First run: 11 windows written in 4.4 s; second run: 0 written (idempotent). Source: [`reports/backfill.json`](reports/backfill.json) ([CI run 51023591311](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51023591311), commit `6c4b85d`).
 
-**Kubernetes:** TODO: no `reports/k8s_smoke.json` yet. CI job `kubernetes` writes it (`deploy/kind/up.sh && python scripts/k8s_smoke_test.py`).
+**Kubernetes (passed):** Helm chart plus the Flink Kubernetes Operator in kind (v1.31.4): job RUNNING 75.8 s after the smoke test started, windows from both sites (ward-a, ward-b), 2 checkpoints, 50 windows in all. TaskManager pod deleted: job restarted, new windows 30.5 s after the delete. JobManager pod deleted: same job resumed from checkpoint 2 (Kubernetes HA), new windows 64.8 s after the delete. Source: [`reports/k8s_smoke.json`](reports/k8s_smoke.json) ([CI run 51036570383](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51036570383), commit `bcbbf38`).
 <!-- RESULTS:END -->
 
 ## Highlights

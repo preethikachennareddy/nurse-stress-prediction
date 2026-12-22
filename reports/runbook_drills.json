@@ -1,7 +1,10 @@
 {
-  "checked_at": "2026-12-22T07:33:43+00:00",
+  "checked_at": "2026-12-22T08:02:59+00:00",
   "source": {
-    "kind": "local"
+    "kind": "github-actions",
+    "run_id": 51005324174,
+    "commit": "8466c05ace8d371cf33baa65da0f62fe8d233be1",
+    "run_url": "https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51005324174"
   },
   "drills": [
     {

@@ -33,7 +33,15 @@ done
 if ! kind get clusters | grep -qx "$CLUSTER"; then
   kind create cluster --name "$CLUSTER" --image "$NODE_IMAGE" --config deploy/kind/kind-config.yaml --wait 120s
 fi
-kind load docker-image --name "$CLUSTER" "${BUILT[@]}" "${PULLED[@]}"
+# Not `kind load docker-image`: it imports with --all-platforms, which fails for pulled
+# multi-platform images under Docker's containerd image store (only one platform is local).
+NODE="${CLUSTER}-control-plane"
+for img in "${BUILT[@]}" "${PULLED[@]}"; do
+  echo "loading $img"
+  docker save "$img" | docker exec -i "$NODE" ctr --namespace=k8s.io images import \
+    --platform "linux/$(docker exec "$NODE" uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" \
+    --digests --snapshotter=overlayfs -
+done
 
 # The operator watches only our namespace; its chart creates the "flink" service account there.
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -

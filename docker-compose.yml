@@ -5,6 +5,7 @@
 #   API docs      http://localhost:8000/docs
 #   Grafana       http://localhost:3000   (admin / admin, dashboards pre-loaded)
 #   Prometheus    http://localhost:9090
+#   Webhook mock  http://localhost:8099/received   (alerts the notifier posted)
 #
 # Optional Dask fallback processor: docker compose --profile fallback up -d
 
@@ -139,6 +140,11 @@ services:
       INFLUX_DB: flink_sink
       CHECKPOINT_INTERVAL_MS: ${CHECKPOINT_INTERVAL_MS:-10000}
       PARALLELISM: "2"
+      # Alert rule: empty = use the rule exported with the model (metadata.json), else built-in defaults.
+      ALERT_THRESHOLD_ON: ${ALERT_THRESHOLD_ON:-}
+      ALERT_THRESHOLD_OFF: ${ALERT_THRESHOLD_OFF:-}
+      ALERT_K_ON: ${ALERT_K_ON:-}
+      ALERT_K_OFF: ${ALERT_K_OFF:-}
     volumes:
       - flink-checkpoints:/opt/flink/checkpoints
     depends_on:
@@ -156,6 +162,31 @@ services:
     volumes:
       - flink-checkpoints:/opt/flink/checkpoints
     depends_on: [jobmanager]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Alerts
+  notifier:
+    build:
+      context: .
+      dockerfile: notifier/Dockerfile
+    image: nurse-stress-notifier:latest
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      ALERTS_TOPIC: stress-alerts
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://webhook-mock:8099/webhook}
+    depends_on:
+      create-topics: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  webhook-mock:
+    build:
+      context: .
+      dockerfile: notifier/Dockerfile
+    image: nurse-stress-notifier:latest
+    command: ["python", "mock_webhook.py"]
+    ports: ["8099:8099"]
+    environment:
+      FAIL_FIRST: ${WEBHOOK_FAIL_FIRST:-0}
     restart: unless-stopped
 
   # ---------------------------------------------------------------- Monitoring

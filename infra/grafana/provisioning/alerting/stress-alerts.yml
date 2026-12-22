@@ -1,0 +1,62 @@
+# Grafana-managed alert rules (provisioned, read-only in the UI).
+# The decision to alert is made in Flink (sustained high stress with hysteresis);
+# these rules surface it in Grafana's alerting UI and catch a failing webhook.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: nurse-stress
+    folder: Nurse stress
+    interval: 30s
+    rules:
+      - uid: nurse-stress-alert-open
+        title: Nurse stress alert open
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max by (nurse_id) (stress_alerts_active)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: {severity: warning, team: charge-nurse}
+        annotations:
+          summary: "Sustained high stress for nurse {{ $labels.nurse_id }}"
+          description: "Open in Flink's alert operator; see the Nurse stress dashboard."
+      - uid: nurse-stress-webhook-failing
+        title: Alert webhook failing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: min(stress_alert_webhook_up)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        labels: {severity: critical, team: platform}
+        annotations:
+          summary: "Stress alerts are not reaching the webhook"
+          description: "Alerts are queued in the stress-alerts topic and retried. See docs/runbook.md."

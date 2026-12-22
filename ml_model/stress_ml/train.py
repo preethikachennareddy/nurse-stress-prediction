@@ -16,6 +16,8 @@ Run from the ml_model/ directory. Steps:
  3b. Personalised-baseline experiment (stress_ml/baseline.py): the same LONO
     CV with features relative to each nurse's running baseline, and a decision
     against a rule fixed in advance. Does not change the served model.
+ 3c. Calibration (temperature vs isotonic, nested by nurse) and alert rules
+    (K consecutive windows + hysteresis) evaluated on held-out nurses.
  4. Feature importance: permutation importance on held-out nurses (single
     features and whole signals) and SHAP values from the final model.
  5. Train the final LightGBM on all nurses and export it for serving:
@@ -91,7 +93,8 @@ def row_level_comparison(df: pd.DataFrame, max_rows: int, folds, seed: int) -> d
 
 
 def build_metadata(x: pd.DataFrame, oof_pred: np.ndarray, version: str, window_s: int, trained_at,
-                   nurses, synthetic: bool, evaluation: dict) -> dict:
+                   nurses, synthetic: bool, evaluation: dict, calibration: dict = None,
+                   alerting: dict = None) -> dict:
     """Serving contract + drift reference that ships next to model.txt."""
     reference = {
         # Drift is judged against what the model predicts on unseen nurses,
@@ -115,6 +118,8 @@ def build_metadata(x: pd.DataFrame, oof_pred: np.ndarray, version: str, window_s
         "nurses": list(nurses),
         "synthetic_data": bool(synthetic),
         "evaluation": evaluation,
+        "calibration": calibration or {"method": "none"},
+        "alerting": alerting,
         "reference": reference,
     }
 
@@ -146,13 +151,13 @@ def run(args) -> dict:
     }
 
     # 1. Row-level: random split vs nurse split
-    log("step 1/7: original row-level model, random split vs nurse split")
+    log("step 1/8: original row-level model, random split vs nurse split")
     results["row_level"] = row_level_comparison(df, args.row_sample, folds, args.seed)
     log(f"  random split macro-F1 {results['row_level']['random_split']['macro_f1']:.3f} | "
         f"nurse split {results['row_level']['nurse_split']['macro_f1']:.3f}")
 
     # 2. Window ablation
-    log(f"step 2/7: window ablation {args.windows} with LightGBM ({cv_name})")
+    log(f"step 2/8: window ablation {args.windows} with LightGBM ({cv_name})")
     win_tables, ablation = {}, {}
     for w in args.windows:
         wt = windowed_features(df, w)
@@ -182,7 +187,7 @@ def run(args) -> dict:
     g = wt["id"].to_numpy()
 
     # 3. Model comparison at the deploy window
-    log("step 3/7: model comparison")
+    log("step 3/8: model comparison")
     models = {}
     groups_cols = {c: [f"{c.lower()}_{s}" for s in ("mean", "std", "min", "max")] for c in CHANNELS}
     single_cols = {f: [f] for f in FEATURE_NAMES}
@@ -227,25 +232,50 @@ def run(args) -> dict:
             f"per-nurse {m['per_nurse_macro_f1_mean']:.3f} ± {m['per_nurse_macro_f1_std']:.3f}")
     results["models"] = models
 
+    all_windows = windowed_features(df, w)  # every full window, labelled or not (what Flink scores)
+
+    # 3a. Calibration and alerts (both on held-out nurses)
+    from . import alerts as al
+    from . import calibration as cal_mod
+    log("step 4/8: calibration (nested by nurse) and alert evaluation on held-out nurses")
+    calib = cal_mod.evaluate(y, oof["lightgbm"], g)
+    calib.pop("_nested_probabilities")
+    log(f"  Brier {calib['uncalibrated']['brier']:.4f} uncalibrated -> " + ", ".join(
+        f"{k} {v['brier']:.4f}" for k, v in calib["methods"].items()) + f"; chosen: {calib['chosen']}")
+    results["calibration"] = calib
+
+    def calibrate_without(nurse, proba):
+        if calib["chosen"] == "none":
+            return proba
+        keep = g != nurse
+        return cal_mod.apply_metadata(cal_mod.FITTERS[calib["chosen"]](y[keep], oof["lightgbm"][keep]), proba)
+
+    p_high_all = al.held_out_all_windows(all_windows, (all_windows["label_purity"] >= 0.9).to_numpy(),
+                                         FEATURE_NAMES, lambda: lgbm(args.seed), ev.proba_3, calibrate_without)
+    results["alerts"] = al.evaluate(all_windows, p_high_all, w)
+    nested_alerts = results["alerts"]["nested_held_out"]
+    log(f"  alerts: deployed {results['alerts']['deployed']}; held-out: "
+        f"{nested_alerts['alerts_per_nurse_hour']} alerts/nurse-hour, recall {nested_alerts['episode_recall']}, "
+        f"precision {nested_alerts['alert_precision']}")
+
     # 3b. Personalised baselines (experiment; the served features are unchanged)
     if getattr(args, "baseline_warmups", None):
         from .baseline import run_experiment, write_json
-        log(f"step 4/7: personalised-baseline experiment, warm-ups {args.baseline_warmups} min")
-        all_windows = windowed_features(df, w)  # every full window, labelled or not, builds the baseline
+        log(f"step 5/8: personalised-baseline experiment, warm-ups {args.baseline_warmups} min")
         results["personal_baseline"] = run_experiment(all_windows, w, lambda: lgbm(args.seed),
                                                       args.baseline_warmups, folds, log=log)
         write_json(results["personal_baseline"], args.report_dir, synthetic=args.synthetic)
         log(f"  decision: {results['personal_baseline']['decision']['reason']}")
 
     # 4. Importance
-    log("step 5/7: feature importance")
+    log("step 6/8: feature importance")
     results["importance"] = {
         "permutation_by_signal": {k: float(np.mean([d[k] for d in perm_signal])) for k in groups_cols},
         "permutation_by_feature": {k: float(np.mean([d[k] for d in perm_feature])) for k in single_cols},
     }
 
     # 5. Final model
-    log("step 6/7: final model on all nurses")
+    log("step 7/8: final model on all nurses")
     final = lgbm(args.seed).fit(x, y)
     booster = final.booster_
     sample = x.sample(min(5000, len(x)), random_state=args.seed)
@@ -263,14 +293,16 @@ def run(args) -> dict:
 
     metadata = build_metadata(
         x, oof["lightgbm"].argmax(1), version=version, window_s=w, trained_at=trained_at, nurses=nurses,
-        synthetic=args.synthetic, evaluation={"cv": cv_name, **short(models["lightgbm"])})
+        synthetic=args.synthetic, evaluation={"cv": cv_name, **short(models["lightgbm"])},
+        calibration=calib["exported"],
+        alerting={**results["alerts"]["deployed"], "source": "reports/results.json (alerts)"})
     with open(os.path.join(args.out, "metadata.json"), "w", encoding="utf-8") as fh:
         json.dump(metadata, fh, indent=2)
     results["model_version"] = version
     results["elapsed_minutes"] = round((time.time() - t0) / 60, 1)
 
     # 6. Report
-    log("step 7/7: report")
+    log("step 8/8: report")
     from .report import write_report
     with open(os.path.join(args.report_dir, "results.json"), "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2)

@@ -81,6 +81,26 @@ def model_section(r: Optional[dict], src: str) -> list:
         label = MODEL_NAMES.get(name, name) + (" **(served)**" if name == SERVED else "")
         lines.append(f"| {label} | {m['macro_f1']:.3f} | {m['balanced_accuracy']:.3f} | "
                      f"{m['per_nurse_macro_f1_mean']:.3f} ± {m['per_nurse_macro_f1_std']:.3f} |")
+    if "calibration" in r and "alerts" in r:
+        c, a = r["calibration"], r["alerts"]
+        chosen = c["methods"].get(c["chosen"], c["uncalibrated"])
+        n, d = a["nested_held_out"], a["deployed"]
+
+        def pct(v):
+            return "n/a" if v is None else f"{v:.0%}"
+
+        def num(v, unit=""):
+            return "n/a" if v is None else f"{v:.2f}{unit}" if not unit else f"{v:.0f}{unit}"
+        lines += [
+            "",
+            f"Calibration ({c['chosen']}, nested by nurse): P(high stress) Brier {c['uncalibrated']['brier_high']:.4f} "
+            f"→ {chosen['brier_high']:.4f}, ECE {c['uncalibrated']['ece_high']:.4f} → {chosen['ece_high']:.4f}.",
+            "",
+            f"Alerts (P(high) ≥ {d['threshold_on']} for {d['k_on']} windows, off below {d['threshold_off']}; "
+            f"chosen per held-out nurse on the other nurses): {num(n['alerts_per_nurse_hour'])} alerts per "
+            f"nurse-hour, {pct(n['episode_recall'])} of high-stress episodes caught, {pct(n['alert_precision'])} "
+            f"of alerts during a real episode, median time to alert {num(n['time_to_alert_median_s'], ' s')}.",
+        ]
     signals = sorted(r["importance"]["permutation_by_signal"].items(), key=lambda kv: -kv[1])[:3]
     lines += [
         "",

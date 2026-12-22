@@ -11,6 +11,8 @@ from typing import Dict, List, Mapping
 import lightgbm as lgb
 import numpy as np
 
+from .calibration import apply as apply_calibration
+
 STRESS_LABELS = {0: "no_stress", 1: "moderate_stress", 2: "high_stress"}
 
 
@@ -56,6 +58,12 @@ class StressModel:
             row.append(v)
         return np.asarray(row, dtype=np.float64).reshape(1, -1)
 
+    @property
+    def calibration(self) -> dict:
+        return self.metadata.get("calibration") or {"method": "none"}
+
     def predict_proba(self, features: Mapping[str, float]) -> Dict[int, float]:
-        probs = self.booster.predict(self.vectorize(features))[0]
+        """Calibrated class probabilities (identity if the model ships no calibrator)."""
+        raw = self.booster.predict(self.vectorize(features))
+        probs = apply_calibration(self.calibration, raw)[0]
         return {i: float(p) for i, p in enumerate(probs)}

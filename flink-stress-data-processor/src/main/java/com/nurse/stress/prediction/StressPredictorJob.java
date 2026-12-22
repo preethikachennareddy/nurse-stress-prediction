@@ -1,8 +1,11 @@
 package com.nurse.stress.prediction;
 
+import com.nurse.stress.prediction.alerting.AlertParams;
 import com.nurse.stress.prediction.config.JobConfig;
+import com.nurse.stress.prediction.model.Alert;
 import com.nurse.stress.prediction.model.ParsedRecord;
 import com.nurse.stress.prediction.pipeline.StressPipeline;
+import com.nurse.stress.prediction.sink.AlertSerializer;
 import com.nurse.stress.prediction.sink.DeadLetterSerializer;
 import com.nurse.stress.prediction.sink.InfluxSink;
 import com.nurse.stress.prediction.source.SensorRecordDeserializer;
@@ -35,7 +38,9 @@ public class StressPredictorJob {
 
     public static void main(String[] args) throws Exception {
         JobConfig cfg = JobConfig.fromEnv();
-        int windowSeconds = ModelContract.windowSeconds(cfg.predictionUrl, cfg.windowSecondsFallback, 60);
+        ModelContract.Info model = ModelContract.fetch(cfg.predictionUrl, cfg.windowSecondsFallback, 60);
+        int windowSeconds = model.windowSeconds;
+        AlertParams alertParams = AlertParams.resolve(cfg, model.alerting);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(cfg.parallelism);
@@ -59,7 +64,7 @@ public class StressPredictorJob {
         StressPipeline.Outputs out = StressPipeline.build(
                 env.fromSource(source, StressPipeline.watermarks(cfg), "kafka-sensor-events")
                         .uid("kafka-source"),
-                cfg, windowSeconds);
+                cfg, windowSeconds, alertParams);
 
         out.predictions
                 .addSink(new InfluxSink(cfg.influxUrl, cfg.influxDb, cfg.influxBatchSize, cfg.influxFlushIntervalMs))
@@ -72,6 +77,14 @@ public class StressPredictorJob {
                         .setDeliveryGuarantee(DeliveryGuarantee.AT_LEAST_ONCE)
                         .build();
         out.deadLetters.sinkTo(dlqSink).name("dead-letter-sink").uid("dead-letter-sink");
+
+        // At-least-once; Alert.alertId is stable across replays, so the notifier de-duplicates.
+        KafkaSink<Alert> alertSink = KafkaSink.<Alert>builder()
+                .setBootstrapServers(cfg.kafkaBootstrap)
+                .setRecordSerializer(new AlertSerializer(cfg.alertsTopic))
+                .setDeliveryGuarantee(DeliveryGuarantee.AT_LEAST_ONCE)
+                .build();
+        out.alerts.sinkTo(alertSink).name("alerts-sink").uid("alerts-sink");
 
         env.execute("nurse-stress-prediction (window=" + windowSeconds + "s)");
     }

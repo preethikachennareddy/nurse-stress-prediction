@@ -20,6 +20,14 @@ def test_training_pipeline_exports_servable_model(tmp_path):
     assert md["window_seconds"] == 30 and md["model_version"].startswith("SYNTHETIC-")
     assert abs(sum(md["reference"]["class_share"]) - 1) < 1e-9
     assert (out / "model.txt").exists() and (rep / "model_report.md").exists()
+    # Calibration and alert rule are exported for serving, and reported.
+    assert md["calibration"]["method"] in ("none", "temperature", "isotonic")
+    assert set(md["alerting"]) >= {"threshold_on", "threshold_off", "k_on", "k_off", "max_gap_ms"}
+    assert md["alerting"]["threshold_off"] < md["alerting"]["threshold_on"]
+    report = (rep / "model_report.md").read_text()
+    assert "## 6. Calibration" in report and "## 7. Alerts" in report
+    assert (rep / "figures" / "reliability_high.svg").exists() and (rep / "figures" / "alert_tradeoff.svg").exists()
+    json.loads((rep / "results.json").read_text())["alerts"]["nested_held_out"]
     # Personalised-baseline experiment ran, was written, and is in the report.
     be = json.loads((rep / "baseline_experiment.json").read_text())
     assert be["synthetic_data"] is True and set(be["by_warmup_minutes"]) == {"1", "30"}

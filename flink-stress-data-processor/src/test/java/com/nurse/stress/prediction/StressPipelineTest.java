@@ -1,6 +1,7 @@
 package com.nurse.stress.prediction;
 
 import com.nurse.stress.prediction.config.JobConfig;
+import com.nurse.stress.prediction.model.Alert;
 import com.nurse.stress.prediction.model.DeadLetter;
 import com.nurse.stress.prediction.model.ParsedRecord;
 import com.nurse.stress.prediction.model.Prediction;
@@ -40,6 +41,7 @@ class StressPipelineTest {
 
     static final List<Prediction> PREDICTIONS = Collections.synchronizedList(new ArrayList<>());
     static final List<DeadLetter> DEAD = Collections.synchronizedList(new ArrayList<>());
+    static final List<Alert> ALERTS = Collections.synchronizedList(new ArrayList<>());
     static HttpServer server;
 
     @BeforeAll
@@ -95,6 +97,7 @@ class StressPipelineTest {
     void windowsScoresAndRoutesDeadLetters() throws Exception {
         PREDICTIONS.clear();
         DEAD.clear();
+        ALERTS.clear();
         JobConfig cfg = new JobConfig();
         cfg.predictionUrl = "http://127.0.0.1:" + server.getAddress().getPort();
         cfg.outOfOrdernessMs = 5000;
@@ -134,6 +137,12 @@ class StressPipelineTest {
                 DEAD.add(d);
             }
         });
+        out.alerts.addSink(new SinkFunction<Alert>() {
+            @Override
+            public void invoke(Alert a, Context c) {
+                ALERTS.add(a);
+            }
+        });
         env.execute("pipeline-test");
 
         // Windows for A: [0,30) and [30,60) with 60 events each, [90,120) with 1.
@@ -149,5 +158,13 @@ class StressPipelineTest {
         DeadLetter late = DEAD.stream().filter(d -> d.reason.equals("late_event")).findFirst().orElseThrow();
         assertEquals(10_000L, (long) late.eventTimeMs);
         assertEquals(cfg.lateTopic, late.targetTopic);
+
+        // The stub scores every window P(high) = 0.7. Default rule: open after 3 windows >= 0.6, so A's
+        // third window (90s) opens an alert; the end-of-input watermark then closes it (no more data).
+        // BROKEN's prediction failed, so it never reaches the alert operator.
+        List<String> alerts = ALERTS.stream()
+                .map(a -> a.nurseId + " " + a.status + " " + a.reason + " " + a.windowStartMs)
+                .collect(Collectors.toList());
+        assertEquals(List.of("A open sustained_high 90000", "A resolved no_data 90000"), alerts);
     }
 }

@@ -22,7 +22,18 @@ final class ModelContract {
 
     private ModelContract() {}
 
-    static int windowSeconds(String predictionUrl, int fallback, int attempts) {
+    /** What the job needs from the model: window size and the alert rule (may be null). */
+    static final class Info {
+        final int windowSeconds;
+        final JsonNode alerting;
+
+        Info(int windowSeconds, JsonNode alerting) {
+            this.windowSeconds = windowSeconds;
+            this.alerting = alerting;
+        }
+    }
+
+    static Info fetch(String predictionUrl, int fallbackWindowSeconds, int attempts) {
         HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(2)).build();
         HttpRequest req = HttpRequest.newBuilder(URI.create(predictionUrl + "/v1/model"))
@@ -33,8 +44,10 @@ final class ModelContract {
                 if (resp.statusCode() == 200) {
                     JsonNode node = new ObjectMapper().readTree(resp.body());
                     int w = node.get("window_seconds").asInt();
-                    LOG.info("Model {} expects {}s windows", node.path("model_version").asText(), w);
-                    return w;
+                    JsonNode alerting = node.path("alerting");
+                    LOG.info("Model {} expects {}s windows; alert rule from model: {}",
+                            node.path("model_version").asText(), w, alerting.isObject() ? alerting : "none");
+                    return new Info(w, alerting.isObject() ? alerting : null);
                 }
             } catch (Exception e) {
                 LOG.info("Prediction service not ready ({}), attempt {}/{}", e.getMessage(), i, attempts);
@@ -46,7 +59,8 @@ final class ModelContract {
                 break;
             }
         }
-        LOG.warn("Could not reach prediction service; using WINDOW_SECONDS={}", fallback);
-        return fallback;
+        LOG.warn("Could not reach prediction service; using WINDOW_SECONDS={} and default alert rule",
+                fallbackWindowSeconds);
+        return new Info(fallbackWindowSeconds, null);
     }
 }

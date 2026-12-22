@@ -56,6 +56,11 @@ jobs:
       MALFORMED_RATE: "0.01"
       LATE_RATE: "0"
       REPLAY_SPEED: "4"
+      # Exercise the alert path deterministically with the placeholder model (see integration_test.py).
+      ALERT_THRESHOLD_ON: "0"
+      ALERT_THRESHOLD_OFF: "0"
+      ALERT_K_ON: "1"
+      WEBHOOK_FAIL_FIRST: "2"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -84,7 +89,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps
-          docker compose logs --tail 200 jobmanager taskmanager stress-prediction-service csv-producer
+          docker compose logs --tail 200 jobmanager taskmanager stress-prediction-service csv-producer notifier webhook-mock
       - name: Tear down
         if: always()
         run: docker compose down -v

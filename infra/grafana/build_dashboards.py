@@ -175,7 +175,25 @@ def nurse_stress():
            12, 29, unit="percentunit", min_=0, max_=1,
            description="Share of windows predicted as each class (5 min rate). A sudden shift is a drift signal."),
     ]
-    return dashboard("nurse-stress", "Nurse stress", p, templating=[nurse_var], time_from="now-1h")
+    # Alerts first: this row is what a charge nurse looks at.
+    for panel in p:
+        panel["gridPos"]["y"] += 6
+    alerts = [
+        stat("Open stress alerts", prom("sum(stress_alerts_active) or vector(0)"), 0, 0, w=6, h=6, decimals=0,
+             thresholds=[{"color": "#0aac23", "value": None}, {"color": "#ec4647", "value": 1}],
+             description="Nurses with an open alert: calibrated P(high stress) stayed above the threshold for "
+                         "K consecutive windows (rule chosen on held-out nurses, see reports/model_report.md)."),
+        ts("Open alerts by nurse", [prom("max by (nurse_id) (stress_alerts_active)", "{{nurse_id}}")],
+           6, 0, w=12, h=6, step=True, min_=0, max_=1,
+           description="1 while an alert is open. Alerts close after K windows below the lower (hysteresis) "
+                       "threshold, or when the nurse's data stops."),
+        stat("Alert webhook", prom("min(stress_alert_webhook_up)"), 18, 0, w=6, h=6, decimals=0,
+             mappings=[{"type": "value", "options": {"0": {"text": "FAILING", "color": "#ec4647", "index": 0},
+                                                     "1": {"text": "OK", "color": "#0aac23", "index": 1}}}],
+             description="0 while posts to the webhook fail; alerts then wait in Kafka (stress-alerts) and are "
+                         "retried, not dropped."),
+    ]
+    return dashboard("nurse-stress", "Nurse stress", alerts + p, templating=[nurse_var], time_from="now-1h")
 
 
 if __name__ == "__main__":

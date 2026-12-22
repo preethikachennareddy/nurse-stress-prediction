@@ -11,6 +11,7 @@ public class JobConfig implements Serializable {
     public String sourceTopic = "stress-topic";
     public String dlqTopic = "stress-dlq";
     public String lateTopic = "stress-late-events";
+    public String alertsTopic = "stress-alerts";
     public String groupId = "flink-stress-consumer";
 
     /** Base URL of the FastAPI prediction service. */
@@ -34,6 +35,13 @@ public class JobConfig implements Serializable {
     public long checkpointIntervalMs = 10000;
     public int parallelism = 2;
 
+    /** Alert rule overrides (null = take it from the model's metadata, else the defaults). */
+    public Double alertThresholdOn;
+    public Double alertThresholdOff;
+    public Integer alertKOn;
+    public Integer alertKOff;
+    public Long alertMaxGapMs;
+
     public static JobConfig fromEnv() {
         return fromMap(System.getenv());
     }
@@ -44,6 +52,12 @@ public class JobConfig implements Serializable {
         c.sourceTopic = env.getOrDefault("SOURCE_TOPIC", c.sourceTopic);
         c.dlqTopic = env.getOrDefault("DLQ_TOPIC", c.dlqTopic);
         c.lateTopic = env.getOrDefault("LATE_TOPIC", c.lateTopic);
+        c.alertsTopic = env.getOrDefault("ALERTS_TOPIC", c.alertsTopic);
+        c.alertThresholdOn = doubleOrNull(env, "ALERT_THRESHOLD_ON");
+        c.alertThresholdOff = doubleOrNull(env, "ALERT_THRESHOLD_OFF");
+        c.alertKOn = intOrNull(env, "ALERT_K_ON");
+        c.alertKOff = intOrNull(env, "ALERT_K_OFF");
+        c.alertMaxGapMs = longOrNull(env, "ALERT_MAX_GAP_MS");
         c.groupId = env.getOrDefault("GROUP_ID", c.groupId);
         c.predictionUrl = env.getOrDefault("PREDICTION_URL", c.predictionUrl);
         c.influxUrl = env.getOrDefault("INFLUX_URL", c.influxUrl);
@@ -55,6 +69,21 @@ public class JobConfig implements Serializable {
         c.checkpointIntervalMs = longOf(env, "CHECKPOINT_INTERVAL_MS", c.checkpointIntervalMs);
         c.parallelism = intOf(env, "PARALLELISM", c.parallelism);
         return c;
+    }
+
+    private static Double doubleOrNull(Map<String, String> env, String key) {
+        String v = env.get(key);
+        return v == null || v.isBlank() ? null : Double.valueOf(v.trim());
+    }
+
+    private static Integer intOrNull(Map<String, String> env, String key) {
+        String v = env.get(key);
+        return v == null || v.isBlank() ? null : Integer.valueOf(v.trim());
+    }
+
+    private static Long longOrNull(Map<String, String> env, String key) {
+        String v = env.get(key);
+        return v == null || v.isBlank() ? null : Long.valueOf(v.trim());
     }
 
     private static int intOf(Map<String, String> env, String key, int def) {

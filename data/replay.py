@@ -24,6 +24,7 @@ from typing import Iterator, Optional
 
 import avro.io
 import avro.schema
+import fastavro
 
 SAMPLE_INTERVAL_S = 1.0 / 32.0
 MAX_GAP_S = 2.0
@@ -37,9 +38,22 @@ def load_schema(path: str) -> avro.schema.Schema:
         return avro.schema.parse(f.read())
 
 
+_FAST_SCHEMAS: dict = {}
+
+
 def encode_avro(record: dict, schema: avro.schema.Schema) -> bytes:
+    """Avro binary encoding (no container header), as Flink's deserializer expects.
+
+    Uses fastavro (compiled): 8x cheaper than the reference `avro` writer, which made
+    the replay producer, not the pipeline, the bottleneck at LOAD_MULTIPLIER 100
+    (docs/benchmarks.md). The bytes are identical; tests decode them with the reference
+    library.
+    """
+    fast = _FAST_SCHEMAS.get(id(schema))
+    if fast is None:
+        fast = _FAST_SCHEMAS[id(schema)] = (schema, fastavro.parse_schema(schema.to_json()))
     buf = io.BytesIO()
-    avro.io.DatumWriter(schema).write(record, avro.io.BinaryEncoder(buf))
+    fastavro.schemaless_writer(buf, fast[1], record)
     return buf.getvalue()
 
 

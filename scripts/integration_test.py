@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (API, GRAFANA, KAFKA, WEBHOOK, fail, get_json, influx, log, prom,  # noqa: E402
-                    run_source, running_job, wait_for)
+                    prom_vector, run_source, running_job, wait_for)
 import latency  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -164,6 +164,13 @@ def main():
              lambda: (prom("sum(flink_taskmanager_job_task_operator_stressEventsValid)") or 0) > 0, 90)
     wait_for("API metrics in Prometheus",
              lambda: (prom("sum(stress_predictions_total)") or 0) > 0, 90)
+    # Every input partition must get data: an idle partition holds the watermark back until
+    # the idleness timeout, which shows up as a 20-30 s latency spike, not as an error.
+    parts = wait_for("offsets for every stress-topic partition", lambda: prom_vector(
+        'kafka_topic_partition_current_offset{topic="stress-topic"}', "partition"), 60)
+    if min(parts.values()) <= 0:
+        fail(f"a stress-topic partition receives no data (offsets per partition: {parts})")
+    log(f"stress-topic offsets per partition: {parts}")
     measure_latency(model["window_seconds"])
     check_alerts()
 

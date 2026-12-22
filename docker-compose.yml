@@ -11,8 +11,8 @@
 
 x-flink-properties: &flink-properties |
   jobmanager.rpc.address: jobmanager
-  taskmanager.numberOfTaskSlots: 2
-  parallelism.default: 2
+  taskmanager.numberOfTaskSlots: ${TASK_SLOTS:-2}
+  parallelism.default: ${PARALLELISM:-2}
   jobmanager.memory.process.size: 1200m
   taskmanager.memory.process.size: 1600m
   state.backend.type: hashmap
@@ -68,6 +68,8 @@ services:
       kafka: {condition: service_healthy}
     volumes:
       - ./data/create_topic.sh:/create_topic.sh:ro
+    environment:
+      STRESS_TOPIC_PARTITIONS: ${STRESS_TOPIC_PARTITIONS:-2}
     entrypoint: ["bash", "/create_topic.sh"]
     restart: "no"
 
@@ -139,7 +141,7 @@ services:
       INFLUX_URL: http://influxdb:8086
       INFLUX_DB: flink_sink
       CHECKPOINT_INTERVAL_MS: ${CHECKPOINT_INTERVAL_MS:-10000}
-      PARALLELISM: "2"
+      PARALLELISM: ${PARALLELISM:-2}
       # Alert rule: empty = use the rule exported with the model (metadata.json), else built-in defaults.
       ALERT_THRESHOLD_ON: ${ALERT_THRESHOLD_ON:-}
       ALERT_THRESHOLD_OFF: ${ALERT_THRESHOLD_OFF:-}

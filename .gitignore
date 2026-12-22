@@ -12,4 +12,4 @@ ml_model/mlruns/
 /models/*
 !/models/README.md
 /tests/no-model-store/
-coverage.json
+/coverage.json

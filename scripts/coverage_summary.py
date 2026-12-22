@@ -48,8 +48,8 @@ def badge(label: str, percent: Optional[float]) -> str:
     """Markdown for a static shields.io badge (no third-party coverage service)."""
     if percent is None:
         return f"![{label} coverage not measured](https://img.shields.io/badge/{label.replace(' ', '_')}_coverage-TODO-lightgrey)"
-    return (f"![{label} coverage {percent:.0f}%](https://img.shields.io/badge/{label.replace(' ', '_')}"
-            f"_coverage-{percent:.0f}%25-{badge_color(percent)})")
+    return (f"![{label} coverage {percent:.1f}%](https://img.shields.io/badge/{label.replace(' ', '_')}"
+            f"_coverage-{percent:.1f}%25-{badge_color(percent)})")
 
 
 def main(argv: Optional[list] = None) -> int:

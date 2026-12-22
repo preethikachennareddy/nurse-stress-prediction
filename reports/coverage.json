@@ -1,0 +1,22 @@
+{
+  "checked_at": "2026-12-22T09:10:12+00:00",
+  "python": {
+    "lines_covered": 2619,
+    "lines": 3289,
+    "line_percent": 79.6,
+    "tool": "coverage.py (pytest-cov)"
+  },
+  "java": {
+    "lines_covered": 752,
+    "lines": 973,
+    "line_percent": 77.3,
+    "branch_percent": 67.7,
+    "tool": "JaCoCo"
+  },
+  "source": {
+    "kind": "github-actions",
+    "run_id": 51018461484,
+    "commit": "86ec865729745481be0b261bdafc71c038441b4f",
+    "run_url": "https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51018461484"
+  }
+}

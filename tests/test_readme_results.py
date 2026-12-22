@@ -229,6 +229,6 @@ def test_coverage_badges_come_from_the_coverage_report():
     cov = {"checked_at": "2026-12-22T09:00:00+00:00", "source": {"kind": "local"}, "python": {"line_percent": 80.2, "lines": 3225},
            "java": {"line_percent": 77.3, "lines": 973, "branch_percent": 67.7}}
     block = urr.render(None, None, coverage=cov)
-    assert "https://img.shields.io/badge/Python_coverage-80%25-green" in block
-    assert "https://img.shields.io/badge/Java_coverage-77%25-yellow" in block
+    assert "https://img.shields.io/badge/Python_coverage-80.2%25-green" in block
+    assert "https://img.shields.io/badge/Java_coverage-77.3%25-yellow" in block
     assert "Python 80.2% of 3,225 lines; Java 77.3% of 973 lines (67.7% of branches)" in block

@@ -27,7 +27,6 @@ sink lost un-flushed writes, windows would be missing.
 import argparse
 import json
 import os
-import re
 import sys
 import time
 from collections import Counter
@@ -47,40 +46,16 @@ from common import (  # noqa: E402
     log,
     run_source,
     running_job,
+    valid_event,
     wait_for,
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NURSE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-RANGES = {"X": (-128, 128), "Y": (-128, 128), "Z": (-128, 128), "EDA": (0, 100), "HR": (25, 250),
-          "TEMP": (15, 45)}
 OUT_OF_ORDERNESS_MS = 5000
 
 
 def checkpoints(job_id):
     return get_json(f"{FLINK}/jobs/{job_id}/checkpoints")
-
-
-def parse_ts(s):
-    base, _, frac = s.partition(".")
-    frac = (frac + "000000")[:6]
-    dt = datetime.strptime(f"{base}.{frac}", "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc)
-    return int(dt.timestamp() * 1000)
-
-
-def valid_event(rec):
-    """Same rules as EventValidator.java. Returns (id, event_time_ms) or None."""
-    if not rec.get("id") or not NURSE_ID.match(rec["id"]) or not rec.get("datetime"):
-        return None
-    try:
-        ts = parse_ts(rec["datetime"])
-    except ValueError:
-        return None
-    for k, (lo, hi) in RANGES.items():
-        v = rec.get(k)
-        if v is None or v != v or not lo <= v <= hi:
-            return None
-    return rec["id"], ts
 
 
 def read_topic(topic, decode):

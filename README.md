@@ -39,6 +39,8 @@ Unit-test line coverage: Python 79.6% of 3,289 lines; Java 77.3% of 973 lines (6
 **Model lifecycle (passed):** a registry version promoted to challenger was shadow-scoring 4.0 s later (10 windows compared, agreement 100% between two synthetic placeholders); a model with another window size was refused while the old one kept serving; promoted to champion it was answering in 2.0 s and rolled back in 1.0 s, with no API or Flink restart. Source: [`reports/model_lifecycle.json`](reports/model_lifecycle.json) ([CI run 51008663074](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51008663074), commit `deb2ee2`).
 
 **Schema evolution (passed):** the registry holds versions [1, 2, 3] of `stress-topic-value` under BACKWARD and refused a change that adds a required field; two producers on different versions ran at once and Flink decoded both (11,879 from v2, 11,892 from v3 events); `battery_min` reached InfluxDB only for the nurse whose producer writes v3 (6D (v2): 0 windows; BG (v3): 12 windows); an unknown schema id and a truncated framed record went to the DLQ with no job restart. `battery_level` is simulated. Source: [`reports/schema_evolution.json`](reports/schema_evolution.json) ([CI run 51013681687](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51013681687), commit `2ad4d3e`).
+
+**Backfill (passed):** a window Flink had scored with 40 events got 20 more after the allowed lateness; the backfill rebuilt it from Kafka with all 60 (one point, not two), and filled the 8 of 8 windows the API-down drill had dead-lettered. First run: 9 windows written in 4.4 s; second run: 0 written (idempotent). Source: [`reports/backfill.json`](reports/backfill.json) (local run, 2026-12-22).
 <!-- RESULTS:END -->
 
 ## Highlights
@@ -295,6 +297,7 @@ sequence against the live stack (`scripts/model_lifecycle_test.py`).
 | Runbook drills | Prediction API stopped mid-stream (job keeps running, windows go to the DLQ, scoring resumes by itself); Kafka broker restarted (job recovers without a hand on it) | `python scripts/runbook_drills.py` |
 | Load test (on demand) | Clean stack per config, LOAD_MULTIPLIER × parallelism matrix; throughput per hop, lag, busy time, CPU per container; writes `reports/benchmark.json` and [`docs/benchmarks.md`](docs/benchmarks.md) | `python scripts/benchmark.py`, or the *Benchmark* workflow (`workflow_dispatch`) |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
+| Backfill | A window gets events after the allowed lateness; the backfill rebuilds it with all of them (features and score checked, still one point) and fills the windows the API-down drill dead-lettered; a second run writes nothing | `python scripts/backfill_test.py` (last in CI) |
 | Lint and types | ruff (pyflakes, pycodestyle, import order, bugbear); `mypy --strict` on the API and the registry client; Spotless on Java (unused imports, whitespace); pre-commit hygiene hooks | `make lint typecheck`, or `pre-commit run --all-files` |
 | Coverage | pytest-cov and JaCoCo; CI fails under 75% (Python) or 70% (Java) of lines | `make coverage` |
 | Docs | The README results block matches `reports/*.json`; Grafana dashboards match their generator | `python scripts/update_readme_results.py --check` |
@@ -307,7 +310,7 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
 |---|---|
 | [`docs/runbook.md`](docs/runbook.md) | 7 failure scenarios: what you see, how to confirm, what to do; 5 of them are broken on purpose in CI |
 | [`docs/onboarding-a-new-site.md`](docs/onboarding-a-new-site.md) | Adding a hospital or ward: questions to ask, site id, per-site alert rule, go-live checklist |
-| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted, how schemas evolve |
+| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted, how schemas evolve, how windows are backfilled |
 | [`deploy/`](deploy/README.md) | Terraform for one VM with public read-only Grafana, and its monthly cost |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | Measured throughput limits and the bottleneck found |
 
@@ -319,6 +322,12 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
   `config/sites.json`. The field was added to the Avro schema with a default, and the
   Flink deserializer still reads events written with the old schema (they land in site
   `default`), so a site's gateway can be upgraded after the pipeline.
+
+- **Repairing the past, safely.** Late events and windows whose prediction failed are not lost:
+  `make backfill` rebuilds each affected window from `stress-topic`, scores it and overwrites
+  the stored point under the same identity. The features come from the Python reference that
+  Flink is parity-tested against. Running it twice writes nothing the second time. Alerts are
+  not replayed. → [ADR 0008](docs/adr/0008-backfill-from-source.md)
 
 - **API: keys, limits, request ids, JSON logs.** Keys are named (`API_KEYS=name:key[:limit]`),
   compared in constant time, and only the name appears in logs and metrics. Each key, and

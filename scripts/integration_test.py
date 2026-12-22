@@ -26,7 +26,6 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import latency  # noqa: E402
-
 from common import (  # noqa: E402
     API,
     API_KEY,

@@ -58,8 +58,9 @@ flowchart LR
     direction LR
     V[Decode + validate] --> W[Event-time windows<br/>per nurse] --> S[Async scoring]
   end
-  S <-->|POST /v1/predict| A[FastAPI<br/>LightGBM]
+  S <-->|POST /v1/predict| A[FastAPI<br/>LightGBM, calibrated]
   S --> I[(InfluxDB)]
+  S --> AL[Alert operator<br/>K windows + hysteresis] --> AT[(stress-alerts)] --> N[Notifier] --> WH[Webhook]
   V -->|invalid| D[(stress-dlq)]
   W -->|late| L[(stress-late-events)]
   S -->|failed| D
@@ -73,7 +74,8 @@ flowchart LR
 |---|---|
 | `data/producer.py` | Replays recorded E4 data at real-time speed, keeping the original 32 Hz spacing. Can inject malformed and late events, and fan out to N virtual nurses for load tests. |
 | `schemas/sensor_event.avsc` | The one Avro schema, used by the producer, the Flink job and the Dask fallback. |
-| `flink-stress-data-processor/` | Flink 1.19 job: never-throwing Avro deserializer + validation, bounded-out-of-orderness watermarks, tumbling event-time windows with allowed lateness, async I/O to the model API with retries, batched InfluxDB sink, Kafka dead-letter sink, custom metrics. |
+| `flink-stress-data-processor/` | Flink 1.19 job: never-throwing Avro deserializer + validation, bounded-out-of-orderness watermarks, tumbling event-time windows with allowed lateness, async I/O to the model API with retries, batched InfluxDB sink, Kafka dead-letter sink, per-nurse alert operator (keyed state + event-time timers), custom metrics. |
+| `notifier/` | Consumes `stress-alerts`, posts each alert to a webhook (Slack-compatible JSON) with retries that never skip an alert, de-duplicates, exports Prometheus metrics. Includes the mock webhook used locally and in CI. |
 | `api/` | FastAPI: `POST /v1/predict`, `GET /nurses/{id}/stress`, `GET /nurses`, `GET /v1/model`, `/metrics`; background drift monitor (PSI). |
 | `ml_model/stress_ml/` | Data loading, shared feature definition, nurse-level CV, LightGBM / Random Forest / 1D-CNN, permutation + SHAP importance, export, report. |
 | `infra/` | Prometheus scrape config; Grafana datasources and dashboards (generated from `infra/grafana/build_dashboards.py`). |
@@ -96,6 +98,7 @@ docker compose up --build -d
 | http://localhost:8081 | Flink UI: job graph, watermarks, checkpoints |
 | http://localhost:8080 | Kafka UI: `stress-topic`, `stress-dlq`, `stress-late-events` |
 | http://localhost:9090 | Prometheus |
+| http://localhost:8099/received | Alerts the notifier posted to the mock webhook (set `WEBHOOK_URL` to post to Slack or another receiver instead) |
 
 The first predictions appear about one window length (30 s by default) plus 5 s after the
 job starts.
@@ -109,6 +112,8 @@ Useful knobs (set before `docker compose up`):
 | `MALFORMED_RATE` | `0.001` | Share of deliberately broken messages (dead-letter demo) |
 | `LATE_RATE` | `0.0005` | Share of events held back 60 s (late-data demo) |
 | `CHECKPOINT_INTERVAL_MS` | `10000` | Flink checkpoint interval |
+| `WEBHOOK_URL` | mock receiver | Where alerts are posted |
+| `ALERT_THRESHOLD_ON`, `ALERT_THRESHOLD_OFF`, `ALERT_K_ON`, `ALERT_K_OFF` | from the model | Override the alert rule chosen at training time |
 
 ## Model
 
@@ -161,16 +166,27 @@ run into `reports/` and run the same script.
 
 | Layer | What | Command |
 |---|---|---|
-| Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test, personalised baselines (no look-ahead, warm-up, decision rule) | `pytest tests` |
-| Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity with Python** | `cd flink-stress-data-processor && mvn verify` |
+| Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test, personalised baselines (no look-ahead, warm-up, decision rule), calibration (and that the API applies exactly what training exported), alert rule and its evaluation, notifier retries and de-duplication | `pytest tests` |
+| Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity and alert-rule parity with Python**, alert operator (out-of-order scores, re-fires, no-data timer, checkpoint/restore) | `cd flink-stress-data-processor && mvn verify` |
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
-| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured) | `python scripts/integration_test.py` |
+| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert reaches the webhook through a simulated webhook outage | `python scripts/integration_test.py` |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
 | Docs | The README results block matches `reports/results.json` and `reports/checkpoint_recovery.json` | `python scripts/update_readme_results.py --check` |
 
 All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## Design notes
+
+- **Alerts a charge nurse can use.** The served probabilities are calibrated (temperature
+  scaling or isotonic, whichever has the lower Brier score of P(high) on held-out nurses), so
+  "0.7" means about 70%. Flink keeps per-nurse alert state: an alert opens when P(high) stays
+  at or above a threshold for K consecutive windows and closes only after it falls below a
+  lower threshold (hysteresis, so it does not flap), or when the nurse's data stops. K and the
+  threshold are chosen on held-out nurses to catch the most high-stress episodes within a
+  budget of 1 alert per nurse-hour, and shipped in `metadata.json`. Alerts go to the
+  `stress-alerts` topic and a notifier posts them to a webhook; if the webhook is down they
+  wait in Kafka and are retried, never dropped. The same rule is implemented in Python
+  (evaluation) and Java (Flink) and both are tested against one fixture.
 
 - **Event time, not arrival time.** Each event carries its sensor timestamp. The watermark
   trails the newest event by 5 s. A window fires when the watermark passes its end, and
@@ -199,6 +215,7 @@ infra/                       Prometheus + Grafana provisioning, dashboards as co
 ml_model/stress_ml/          training, evaluation, CNN, report
 ml_model/artifacts/          served model (model.txt + metadata.json)
 reports/                     model report, figures, recovery test result
+notifier/                    alert notifier (Kafka -> webhook) and mock webhook
 schemas/                     Avro schema (single source of truth)
 scripts/                     end-to-end and recovery tests, README results generator
 tests/                       Python tests and the shared feature-parity fixture

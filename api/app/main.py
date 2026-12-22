@@ -105,8 +105,13 @@ def health(request: Request):
 @app.get("/v1/model")
 def model_info(request: Request):
     md = request.app.state.model.metadata
-    return {k: md[k] for k in ("model_version", "model_type", "window_seconds", "feature_names",
-                               "trained_at", "evaluation") if k in md}
+    out = {k: md[k] for k in ("model_version", "model_type", "window_seconds", "feature_names",
+                              "trained_at", "evaluation") if k in md}
+    out["calibration"] = request.app.state.model.calibration.get("method", "none")
+    # Alert rule chosen on held-out nurses at training time; Flink reads it at startup
+    # (env vars ALERT_* override it). None for models trained before alerts existed.
+    out["alerting"] = md.get("alerting")
+    return out
 
 
 @app.post("/v1/predict", response_model=PredictResponse)

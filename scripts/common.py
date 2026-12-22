@@ -13,6 +13,7 @@ INFLUX = "http://localhost:8086"
 PROMETHEUS = "http://localhost:9090"
 GRAFANA = "http://localhost:3000"
 KAFKA = "localhost:29092"
+WEBHOOK = "http://localhost:8099"
 
 
 def log(msg):

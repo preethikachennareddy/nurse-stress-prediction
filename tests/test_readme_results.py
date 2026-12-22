@@ -129,3 +129,19 @@ def test_baseline_line_reports_negative_results_plainly():
     assert "**Synthetic data, not a real result.**" in urr.render(
         None, None, None, baseline=_baseline(adopt=False, synthetic=True))
     assert "python -m stress_ml.baseline" in urr.render(None, None, None, baseline=None)
+
+
+def test_calibration_and_alert_lines_come_from_results():
+    r = copy.deepcopy(RESULTS)
+    r["calibration"] = {"chosen": "temperature",
+                        "uncalibrated": {"brier_high": 0.2011, "ece_high": 0.0912},
+                        "methods": {"temperature": {"brier_high": 0.1844, "ece_high": 0.0231}}}
+    r["alerts"] = {"deployed": {"threshold_on": 0.65, "threshold_off": 0.5, "k_on": 3},
+                   "nested_held_out": {"alerts_per_nurse_hour": 0.4213, "episode_recall": 0.61,
+                                       "alert_precision": 0.72, "time_to_alert_median_s": 90.0}}
+    block = urr.render(r, None, None)
+    assert "Calibration (temperature, nested by nurse): P(high stress) Brier 0.2011 → 0.1844, ECE 0.0912 → 0.0231." in block
+    assert ("P(high) ≥ 0.65 for 3 windows, off below 0.5" in block and "0.42 alerts per nurse-hour" in block
+            and "61% of high-stress episodes caught" in block and "72% of alerts" in block and "90 s" in block)
+    r["alerts"]["nested_held_out"]["episode_recall"] = None
+    assert "n/a of high-stress episodes" in urr.render(r, None, None)

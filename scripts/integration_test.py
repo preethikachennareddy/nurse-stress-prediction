@@ -2,8 +2,14 @@
 End-to-end smoke test against a running stack (`docker compose up -d`).
 
 Checks every hop: producer -> Kafka -> Flink (validate, window, score via API)
--> InfluxDB -> API read endpoint, plus the dead-letter topic, Prometheus
-metrics and the provisioned Grafana dashboards.
+-> InfluxDB -> API read endpoint, plus the dead-letter topic, the alert path
+(Flink alert operator -> stress-alerts -> notifier -> webhook), Prometheus
+metrics and the provisioned Grafana dashboards and alert rules.
+
+CI sets ALERT_THRESHOLD_ON=0 (so the placeholder model's scores always open an
+alert and the path is exercised deterministically) and WEBHOOK_FAIL_FIRST=2
+(the mock webhook rejects the first two posts, so the notifier's retries are
+exercised). The real alert rule comes from training (reports/model_report.md).
 
 Run the stack with a higher malformed rate so the DLQ check is quick:
     MALFORMED_RATE=0.01 docker compose up -d --build
@@ -16,11 +22,12 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, GRAFANA, KAFKA, fail, get_json, influx, log, prom, run_source,  # noqa: E402
-                    running_job, wait_for)
+from common import (API, GRAFANA, KAFKA, WEBHOOK, fail, get_json, influx, log, prom,  # noqa: E402
+                    run_source, running_job, wait_for)
 import latency  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OP = "flink_taskmanager_job_task_operator_"
 WARMUP_WINDOWS = 2        # per nurse; they hold events queued while the job was starting
 MIN_STEADY_WINDOWS = 10   # per nurse, after warm-up
 MAX_P95_MS = float(os.environ.get("E2E_P95_MAX_MS", "30000"))  # sanity bound, not an SLO
@@ -89,6 +96,41 @@ def measure_latency(window_s, out=os.path.join(ROOT, "reports", "e2e_latency.jso
     return result
 
 
+def check_alerts():
+    """At least one alert travelled Flink -> stress-alerts -> notifier -> webhook."""
+    def received():
+        got = [b for b in get_json(f"{WEBHOOK}/received") if b.get("alert", {}).get("status") == "open"]
+        return got or None
+    posts = wait_for("an alert at the webhook", received, 180)
+    a = posts[0]["alert"]
+    log(f"webhook got: {posts[0]['text']}")
+    for key in ("alert_id", "nurse_id", "status", "reason", "window_start_ms", "opened_window_start_ms",
+                "p_high", "threshold_on", "threshold_off", "k_on", "k_off", "model_version", "emitted_at_ms"):
+        if key not in a:
+            fail(f"alert payload is missing {key}: {a}")
+    if a["alert_id"] != f"{a['nurse_id']}:{a['opened_window_start_ms']}" or a["reason"] != "sustained_high":
+        fail(f"unexpected alert payload: {a}")
+    if a["p_high"] < a["threshold_on"]:
+        fail(f"alert opened below its threshold: {a}")
+    ids = [(b["alert"]["alert_id"], b["alert"]["status"]) for b in get_json(f"{WEBHOOK}/received")]
+    if len(ids) != len(set(ids)):
+        fail(f"duplicate alert events reached the webhook: {ids}")
+    wait_for("alert metrics in Prometheus",
+             lambda: (prom("sum(stress_alert_notifications_total)") or 0) > 0
+             and (prom(f"sum({OP}stressAlertsOpened)") or 0) > 0
+             and (prom("sum(stress_alerts_active)") or 0) > 0, 90)
+    expected_failures = int(os.environ.get("WEBHOOK_FAIL_FIRST", "0") or 0)
+    failures = prom("sum(stress_alert_webhook_failures_total)") or 0
+    if failures < expected_failures:
+        fail(f"webhook rejected {expected_failures} posts but the notifier counted {failures} failures")
+    log(f"alerts OK: {len(posts)} opened at the webhook, {failures:.0f} failed posts retried")
+    rules = get_json(f"{GRAFANA}/api/v1/provisioning/alert-rules", auth="admin:admin")
+    uids = {r["uid"] for r in rules}
+    if not {"nurse-stress-alert-open", "nurse-stress-webhook-failing"} <= uids:
+        fail(f"Grafana alert rules not provisioned: {uids}")
+    log("Grafana alert rules provisioned")
+
+
 def main():
     wait_for("API healthy", lambda: get_json(f"{API}/health")["status"] == "ok", 180)
     model = get_json(f"{API}/v1/model")
@@ -123,6 +165,7 @@ def main():
     wait_for("API metrics in Prometheus",
              lambda: (prom("sum(stress_predictions_total)") or 0) > 0, 90)
     measure_latency(model["window_seconds"])
+    check_alerts()
 
     dash = get_json(f"{GRAFANA}/api/search?query=", auth="admin:admin")
     titles = {d["title"] for d in dash}

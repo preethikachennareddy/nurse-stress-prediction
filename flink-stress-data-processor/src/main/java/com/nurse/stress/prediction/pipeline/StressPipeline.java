@@ -1,6 +1,9 @@
 package com.nurse.stress.prediction.pipeline;
 
+import com.nurse.stress.prediction.alerting.AlertFunction;
+import com.nurse.stress.prediction.alerting.AlertParams;
 import com.nurse.stress.prediction.config.JobConfig;
+import com.nurse.stress.prediction.model.Alert;
 import com.nurse.stress.prediction.model.DeadLetter;
 import com.nurse.stress.prediction.model.ParsedRecord;
 import com.nurse.stress.prediction.model.Prediction;
@@ -28,7 +31,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <pre>
  * source ─► validate ─┬─► keyBy(nurse) ─► event-time window ─► features ─► predict (async) ─► route ─► predictions
- *                     │                        │                                              │
+ *                     │                        │                                              │    └─► keyBy(nurse) ─► alerts
  *                     └─ invalid ──────────────┴─ late events ────────────────────────────────┴─ failed ─► dead letters
  * </pre>
  */
@@ -41,10 +44,12 @@ public final class StressPipeline {
     public static final class Outputs {
         public final DataStream<Prediction> predictions;
         public final DataStream<DeadLetter> deadLetters;
+        public final DataStream<Alert> alerts;
 
-        Outputs(DataStream<Prediction> predictions, DataStream<DeadLetter> deadLetters) {
+        Outputs(DataStream<Prediction> predictions, DataStream<DeadLetter> deadLetters, DataStream<Alert> alerts) {
             this.predictions = predictions;
             this.deadLetters = deadLetters;
+            this.alerts = alerts;
         }
     }
 
@@ -62,6 +67,11 @@ public final class StressPipeline {
     }
 
     public static Outputs build(DataStream<ParsedRecord> records, JobConfig cfg, int windowSeconds) {
+        return build(records, cfg, windowSeconds, AlertParams.resolve(cfg, null));
+    }
+
+    public static Outputs build(DataStream<ParsedRecord> records, JobConfig cfg, int windowSeconds,
+                                AlertParams alertParams) {
         SingleOutputStreamOperator<SensorEvent> valid = records
                 .process(new ValidationRouter(cfg.dlqTopic))
                 .name("validate").uid("validate");
@@ -96,6 +106,11 @@ public final class StressPipeline {
         DataStream<DeadLetter> deadLetters = valid.getSideOutput(ValidationRouter.INVALID)
                 .union(late, routed.getSideOutput(PredictionRouter.FAILED));
 
-        return new Outputs(routed, deadLetters);
+        DataStream<Alert> alerts = routed
+                .keyBy(p -> p.window.nurseId)
+                .process(new AlertFunction(alertParams, windowSeconds * 1000L))
+                .name("alerts").uid("alerts");
+
+        return new Outputs(routed, deadLetters, alerts);
     }
 }

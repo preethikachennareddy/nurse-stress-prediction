@@ -1,0 +1,44 @@
+{
+  "_doc": "Alert state machine cases, expected events worked out by hand. Checked by tests/test_alerts.py (stress_ml/alerts.py) and AlertParityTest.java (AlertStateMachine.java). Events: [status, reason, window_start_ms, opened_window_start_ms].",
+  "cases": [
+    {
+      "name": "opens after K windows above, hysteresis holds it open, closes after k_off below threshold_off",
+      "params": {"threshold_on": 0.6, "threshold_off": 0.45, "k_on": 3, "k_off": 2, "max_gap_ms": 600000},
+      "windows": [[0, 0.7], [30000, 0.7], [60000, 0.5], [90000, 0.7], [120000, 0.7], [150000, 0.7],
+                  [180000, 0.5], [210000, 0.55], [240000, 0.4], [270000, 0.5], [300000, 0.4], [330000, 0.3]],
+      "events": [["open", "sustained_high", 150000, 150000], ["resolved", "recovered", 330000, 150000]]
+    },
+    {
+      "name": "without hysteresis the same signal flaps",
+      "params": {"threshold_on": 0.6, "threshold_off": 0.6, "k_on": 1, "k_off": 1, "max_gap_ms": 600000},
+      "windows": [[0, 0.65], [30000, 0.55], [60000, 0.65], [90000, 0.55]],
+      "events": [["open", "sustained_high", 0, 0], ["resolved", "recovered", 30000, 0],
+                 ["open", "sustained_high", 60000, 60000], ["resolved", "recovered", 90000, 60000]]
+    },
+    {
+      "name": "re-fired and older windows are ignored",
+      "params": {"threshold_on": 0.6, "threshold_off": 0.45, "k_on": 2, "k_off": 2, "max_gap_ms": 600000},
+      "windows": [[0, 0.7], [30000, 0.7], [30000, 0.1], [0, 0.1], [60000, 0.1], [90000, 0.1]],
+      "events": [["open", "sustained_high", 30000, 30000], ["resolved", "recovered", 90000, 30000]]
+    },
+    {
+      "name": "a gap longer than max_gap_ms closes an open alert and resets the counters",
+      "params": {"threshold_on": 0.6, "threshold_off": 0.45, "k_on": 1, "k_off": 2, "max_gap_ms": 600000},
+      "windows": [[0, 0.9], [30000, 0.9], [660000, 0.9]],
+      "events": [["open", "sustained_high", 0, 0], ["resolved", "no_data", 30000, 0],
+                 ["open", "sustained_high", 660000, 660000]]
+    },
+    {
+      "name": "a gap of exactly max_gap_ms keeps the state",
+      "params": {"threshold_on": 0.6, "threshold_off": 0.45, "k_on": 2, "k_off": 2, "max_gap_ms": 600000},
+      "windows": [[0, 0.9], [600000, 0.9]],
+      "events": [["open", "sustained_high", 600000, 600000]]
+    },
+    {
+      "name": "the threshold is inclusive (p == threshold_on counts as above)",
+      "params": {"threshold_on": 0.6, "threshold_off": 0.45, "k_on": 2, "k_off": 1, "max_gap_ms": 600000},
+      "windows": [[0, 0.6], [30000, 0.6], [60000, 0.45], [90000, 0.44]],
+      "events": [["open", "sustained_high", 30000, 30000], ["resolved", "recovered", 90000, 30000]]
+    }
+  ]
+}

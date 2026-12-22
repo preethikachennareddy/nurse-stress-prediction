@@ -39,6 +39,13 @@ def influx(q):
     return rows
 
 
+def prom_vector(expr, label):
+    """{label value: float} for an instant vector, or None if it is empty."""
+    url = f"{PROMETHEUS}/api/v1/query?" + urllib.parse.urlencode({"query": expr})
+    res = get_json(url)["data"]["result"]
+    return {r["metric"].get(label): float(r["value"][1]) for r in res} or None
+
+
 def prom(expr):
     url = f"{PROMETHEUS}/api/v1/query?" + urllib.parse.urlencode({"query": expr})
     res = get_json(url)["data"]["result"]

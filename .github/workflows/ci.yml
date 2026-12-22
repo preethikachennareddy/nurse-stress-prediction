@@ -23,7 +23,7 @@ jobs:
       - name: Install
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -r api/requirements.txt -r ml_model/requirements.txt -r data/requirements.txt pytest
+          pip install -r api/requirements.txt -r ml_model/requirements.txt -r data/requirements.txt -r scripts/requirements.txt pytest
       - name: Tests
         run: pytest -q tests
       - name: README results block matches reports/
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -r data/requirements.txt
+      - run: pip install -r scripts/requirements.txt
       - name: Start the stack (one command)
         run: docker compose up -d --build
       - name: Integration test

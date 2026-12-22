@@ -45,8 +45,32 @@ RECOVERY = {
 }
 
 
+def _bench_config(mult, par, offered, kafka, flink, p95=6429.0):
+    return {"load_multiplier": mult, "parallelism": par, "virtual_nurses": 2 * mult, "offered_events_per_s": offered,
+            "kafka_events_per_s": kafka, "flink_events_per_s": flink, "windows_per_s": 2 * mult / 30,
+            "e2e_latency_p95_ms": p95}
+
+
+BENCHMARK = {"runs": {"after": {
+    "started_at": "2026-12-22T05:00:00+00:00", "machine": {"cpus": 4, "source": {}},
+    "configs": [_bench_config(100, 2, 6400, 6400, 6400), _bench_config(400, 4, 25600, 25600, 25599.9),
+                _bench_config(400, 2, 25600, 25600.6, 25598.5),
+                _bench_config(800, 2, 51200, 40000, 40000)],  # did not keep up: not the headline
+}}}
+
+
+def test_throughput_line_names_the_highest_load_that_kept_up():
+    block = urr.render(None, None, None, benchmark=BENCHMARK)
+    assert ("highest load measured that the pipeline kept up with: 25,600 events/s (800 virtual nurses, "
+            "LOAD_MULTIPLIER 400, Flink parallelism 2), 25,598 events/s through Flink, 26.7 predictions/s, "
+            "p95 latency 6.4 s") in block
+    assert "4 CPUs" in block and "local run, 2026-12-22" in block and "51,200" not in block
+    bad = {"runs": {"x": {**BENCHMARK["runs"]["after"], "configs": [_bench_config(800, 2, 51200, 40000, 40000)]}}}
+    assert "no config kept up" in urr.render(None, None, None, benchmark=bad)
+
+
 def test_renders_every_number_from_the_sources():
-    block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False))
+    block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False), benchmark=BENCHMARK)
     assert block.startswith(urr.START) and block.endswith(urr.END)
     assert "| Random row split (the original setup, leaks near-duplicate rows) | 0.912 |" in block
     assert "| Held-out nurses | 0.401 |" in block
@@ -66,7 +90,7 @@ def test_renders_every_number_from_the_sources():
 
 def test_missing_sources_give_a_todo_not_numbers():
     block = urr.render(None, None, None)
-    assert block.count("TODO") == 4
+    assert block.count("TODO") == 5
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 

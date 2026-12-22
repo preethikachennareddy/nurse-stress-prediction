@@ -1,0 +1,53 @@
+name: Benchmark
+
+# On demand only: each config gets a clean stack, so the full matrix takes ~30 minutes.
+# Actions -> Benchmark -> Run workflow. Results are printed in the "Results" step and
+# uploaded as the "benchmark" artifact; commit reports/benchmark.json + docs/benchmarks.md
+# from it if you want them in the repo (the doc names the run they came from).
+on:
+  workflow_dispatch:
+    inputs:
+      configs:
+        description: "LOAD_MULTIPLIERxPARALLELISM, comma separated"
+        default: "1x2,10x2,50x2,100x2,100x1,100x4"
+      label:
+        description: "Name of this run in the report"
+        default: "ci"
+      measure:
+        description: "Seconds measured per config"
+        default: "120"
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r scripts/requirements.txt matplotlib
+      - name: Build images once
+        run: docker compose build
+      - name: Benchmark
+        env:
+          CONFIGS: ${{ inputs.configs }}
+          LABEL: ${{ inputs.label }}
+          MEASURE: ${{ inputs.measure }}
+        run: python scripts/benchmark.py --no-build --configs "$CONFIGS" --label "$LABEL" --measure "$MEASURE"
+      - name: Results
+        if: always()
+        run: cat reports/benchmark.json || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark
+          path: |
+            reports/benchmark.json
+            docs/benchmarks.md
+            docs/figures/benchmark.svg

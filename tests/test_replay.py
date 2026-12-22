@@ -53,3 +53,66 @@ def test_malformed_messages_are_actually_invalid(kind):
         assert not 25 <= d["HR"] <= 250
     elif kind == "bad_timestamp":
         assert d["datetime"] == "not-a-timestamp"
+
+
+def _reference_encode(record, schema):
+    import io
+
+    import avro.io
+    buf = io.BytesIO()
+    avro.io.DatumWriter(schema).write(record, avro.io.BinaryEncoder(buf))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("kind", (None,) + MALFORMED_KINDS)
+def test_fast_encoder_writes_the_same_bytes_as_the_reference_library(kind):
+    # The producer encodes with fastavro for speed; Flink was written against the Avro spec.
+    # Same bytes as the reference writer for good records, nulls and every malformed kind.
+    rng = random.Random(3)
+    rec = {"X": -1.5, "Y": None, "Z": 63.0, "EDA": 0.0, "HR": 78.25, "TEMP": None, "id": "6D-07",
+           "datetime": "2026-12-22 04:00:00.031"}
+    if kind is None:
+        assert encode_avro(rec, SCHEMA) == _reference_encode(rec, SCHEMA)
+    elif kind != "corrupt_bytes":
+        bad = make_malformed(rec, SCHEMA, kind, rng)
+        assert decode_avro(bad, SCHEMA) != rec
+        assert bad == _reference_encode(decode_avro(bad, SCHEMA), SCHEMA)
+
+
+def test_sender_waits_instead_of_dropping_when_the_queue_is_full(monkeypatch):
+    import sys
+    import types
+
+    calls = {"produce": 0, "poll": []}
+
+    class FakeProducer:
+        def __init__(self, conf):
+            assert conf["acks"] == "all" and conf["enable.idempotence"] is True
+            assert conf["partitioner"] == "murmur2_random"
+
+        def produce(self, topic, key, value, on_delivery):
+            calls["produce"] += 1
+            if calls["produce"] <= 2:
+                raise BufferError("queue full")
+            on_delivery("broker down" if value == b"bad" else None, None)
+
+        def poll(self, timeout):
+            calls["poll"].append(timeout)
+
+        def flush(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "confluent_kafka", types.SimpleNamespace(Producer=FakeProducer))
+    import producer
+    s = producer.Sender("kafka:9092")
+    s.send("t", b"k", b"v")
+    assert calls["produce"] == 3 and calls["poll"] == [0.05, 0.05, 0]
+    s.send("t", b"k", b"bad")
+    assert s.errors == 1
+
+
+def test_the_two_replay_nurses_hash_to_different_partitions_under_murmur2():
+    # With the Java-compatible partitioner the two replay nurses use both partitions of the
+    # 2-partition topic. scripts/integration_test.py checks that both partitions get data.
+    from kafka.partitioner.default import murmur2
+    assert {(murmur2(k) & 0x7FFFFFFF) % 2 for k in (b"6D", b"BG")} == {0, 1}

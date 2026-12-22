@@ -68,14 +68,46 @@ def wait_for_kafka(bootstrap: str, retries: int = 120) -> None:
 
 
 def wait_for_topic(topic: str, retries: int = 60) -> None:
-    from kafka import KafkaAdminClient
-    admin = KafkaAdminClient(bootstrap_servers=BOOTSTRAP)
+    from confluent_kafka.admin import AdminClient
+    admin = AdminClient({"bootstrap.servers": BOOTSTRAP})
     for _ in range(retries):
-        if topic in admin.list_topics():
-            admin.close()
+        if topic in admin.list_topics(timeout=5).topics:
             return
         time.sleep(1)
     raise RuntimeError(f"Topic {topic} does not exist")
+
+
+class Sender:
+    """confluent-kafka (librdkafka) producer: about 7x less CPU per message than
+    kafka-python, whose pure-Python send() was the second cost in the replay loop
+    (docs/benchmarks.md). Blocks rather than drops when its queue is full."""
+
+    def __init__(self, bootstrap: str):
+        from confluent_kafka import Producer
+        self.errors = 0
+        self._p = Producer({"bootstrap.servers": bootstrap, "acks": "all", "linger.ms": 20,
+                            "batch.size": 64 * 1024, "compression.type": "gzip",
+                            "enable.idempotence": True,
+                            # Java/kafka-python key hashing. librdkafka's default (crc32) put both
+                            # replay nurses on one partition, leaving the other idle: windows then
+                            # waited for the 30 s idleness timeout before the watermark moved.
+                            "partitioner": "murmur2_random"})
+
+    def _on_delivery(self, err, _msg) -> None:
+        if err is not None:
+            self.errors += 1
+
+    def send(self, topic: str, key: bytes, value: bytes) -> None:
+        while True:
+            try:
+                self._p.produce(topic, key=key, value=value, on_delivery=self._on_delivery)
+                break
+            except BufferError:  # local queue full: wait for the broker to catch up
+                self._p.poll(0.05)
+        self._p.poll(0)
+
+    def flush(self) -> None:
+        self._p.flush()
 
 
 def merged_stream(zf: zipfile.ZipFile, base_offset: float):
@@ -90,20 +122,12 @@ def merged_stream(zf: zipfile.ZipFile, base_offset: float):
 
 
 def main() -> None:
-    from kafka import KafkaProducer
-
     rng = random.Random(SEED)
     schema = load_schema(SCHEMA_PATH)
     wait_for_kafka(BOOTSTRAP)
     wait_for_topic(TOPIC)
 
-    producer = KafkaProducer(
-        bootstrap_servers=BOOTSTRAP,
-        acks="all",
-        linger_ms=20,
-        batch_size=64 * 1024,
-        compression_type="gzip",
-    )
+    producer = Sender(BOOTSTRAP)
 
     run_start = datetime.now(timezone.utc)
     wall_start = time.monotonic()
@@ -131,7 +155,7 @@ def main() -> None:
             now = time.monotonic()
             while delayed and delayed[0][0] <= now:
                 _, key, payload = heapq.heappop(delayed)
-                producer.send(TOPIC, key=key, value=payload)
+                producer.send(TOPIC, key, payload)
                 stats["late_sent"] += 1
 
             for k in range(LOAD_MULTIPLIER):
@@ -141,7 +165,7 @@ def main() -> None:
                 roll = rng.random()
                 if roll < MALFORMED_RATE:
                     kind = rng.choice(MALFORMED_KINDS)
-                    producer.send(TOPIC, key=key, value=make_malformed(record, schema, kind, rng))
+                    producer.send(TOPIC, key, make_malformed(record, schema, kind, rng))
                     stats[f"malformed_{kind}"] += 1
                     continue
                 payload = encode_avro(record, schema)
@@ -149,13 +173,13 @@ def main() -> None:
                     heapq.heappush(delayed, (now + LATE_DELAY_S, key, payload))
                     stats["late_held"] += 1
                 else:
-                    producer.send(TOPIC, key=key, value=payload)
+                    producer.send(TOPIC, key, payload)
                 stats["valid"] += 1
 
             if MAX_EVENTS and stats["valid"] >= MAX_EVENTS:
                 break
             if now - last_log >= 10:
-                log(msg="progress", event_time_offset_s=round(offset, 1), **stats)
+                log(msg="progress", event_time_offset_s=round(offset, 1), send_errors=producer.errors, **stats)
                 last_log = now
 
         if MAX_EVENTS and stats["valid"] >= MAX_EVENTS:
@@ -167,10 +191,10 @@ def main() -> None:
 
     # Release anything still held back, then flush.
     for _, key, payload in sorted(delayed):
-        producer.send(TOPIC, key=key, value=payload)
+        producer.send(TOPIC, key, payload)
         stats["late_sent"] += 1
     producer.flush()
-    log(msg="producer finished", **stats)
+    log(msg="producer finished", send_errors=producer.errors, **stats)
     # Stay alive so `docker compose up` does not restart a bounded run.
     while MAX_EVENTS:
         time.sleep(3600)

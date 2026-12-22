@@ -98,6 +98,6 @@ spec:
               set -euo pipefail
               until kafka-topics --bootstrap-server {{ include "ns.bootstrap" . }} --list >/dev/null 2>&1; do echo waiting for Kafka; sleep 2; done
               {{- range .Values.kafka.topics }}
-              kafka-topics --bootstrap-server {{ include "ns.bootstrap" $ }} --create --if-not-exists --topic {{ .name }} --partitions {{ .partitions }} --replication-factor 1 --config retention.ms={{ .retentionMs }}
+              kafka-topics --bootstrap-server {{ include "ns.bootstrap" $ }} --create --if-not-exists --topic {{ .name }} --partitions {{ int64 .partitions }} --replication-factor 1 --config retention.ms={{ int64 .retentionMs }}
               {{- end }}
               kafka-topics --bootstrap-server {{ include "ns.bootstrap" . }} --list

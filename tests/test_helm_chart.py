@@ -74,6 +74,10 @@ def test_chart_renders_for_kind_with_the_ci_sites_file():
     sites = json.loads(docs[("ConfigMap", "stress-sites")]["data"]["sites.json"])
     with open(os.path.join(ROOT, "config", "sites.ci.json"), encoding="utf-8") as fh:
         assert sites == json.load(fh)
+    # Helm reads YAML numbers as float64: 86400000 would render as 8.64e+07, which Kafka refuses.
+    script = docs[("Job", "create-topics-1")]["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    assert "retention.ms=86400000\n" in script
+    assert not re.search(r"\d\.?\d*e\+\d", out), "a number rendered in float notation"
     fd = docs[("FlinkDeployment", "stress-job")]["spec"]
     assert fd["job"]["entryClass"] == "com.nurse.stress.prediction.StressPredictorJob"
     assert fd["flinkConfiguration"]["high-availability.type"] == "kubernetes"

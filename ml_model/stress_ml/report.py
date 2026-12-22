@@ -157,7 +157,7 @@ def figures(r: dict, fig_dir: str) -> dict:
             series.append((f"{c['chosen']} (nested)", c["methods"][c["chosen"]], BLUE))
         for name, m, color in series:
             rel = m["reliability_high"]
-            pts = [(a, b) for a, b in zip(rel["bin_mean_predicted"], rel["bin_observed"]) if a is not None]
+            pts = [(a, b) for a, b in zip(rel["bin_mean_predicted"], rel["bin_observed"], strict=True) if a is not None]
             ax.plot([a for a, _ in pts], [b for _, b in pts], marker="o", color=color, linewidth=1.8,
                     label=f"{name}: ECE {m['ece_high']:.3f}")
         ax.set_xlim(0, 1)

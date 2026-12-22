@@ -30,11 +30,12 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import API, FLINK, fail, get_json, influx, log, prom, run_source, running_job, wait_for  # noqa: E402
+from common import API, fail, get_json, influx, log, prom, run_source, running_job, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "ml_model"))
 import promote_model  # noqa: E402
+
 from stress_ml import tracking  # noqa: E402
 
 MODELS = os.path.join(ROOT, "models")

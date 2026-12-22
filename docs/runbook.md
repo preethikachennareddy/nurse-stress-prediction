@@ -64,6 +64,14 @@ docker compose ps stress-prediction-service
 docker compose logs --tail 100 stress-prediction-service
 ```
 
+If the API is up but every call fails, check for 401/429 in its JSON access log:
+```bash
+docker compose logs --tail 200 stress-prediction-service | grep '"path": "/v1/predict"' | grep -v '"status": 200'
+```
+`"principal": "invalid-key"` or `"anonymous"` on Flink's calls means `PREDICTION_API_KEY`
+(jobmanager) does not match an entry in `API_KEYS` (API); fix the env and restart both.
+`429` means the Flink key has a limit: give it `:0` (unlimited) in `API_KEYS`.
+
 **Do:** bring the service back; nothing needs to happen in Flink.
 ```bash
 docker compose up -d stress-prediction-service

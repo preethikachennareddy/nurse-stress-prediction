@@ -16,6 +16,8 @@ public class JobConfig implements Serializable {
     public String sitesConfig = "/opt/flink/sites/sites.json";
     /** Confluent Schema Registry; empty = plain Avro only. */
     public String schemaRegistryUrl = "";
+    /** Key for the prediction API (X-API-Key); empty = send none. Not logged. */
+    public String predictionApiKey = "";
     public String groupId = "flink-stress-consumer";
 
     /** Base URL of the FastAPI prediction service. */
@@ -59,6 +61,7 @@ public class JobConfig implements Serializable {
         c.alertsTopic = env.getOrDefault("ALERTS_TOPIC", c.alertsTopic);
         c.sitesConfig = env.getOrDefault("SITES_CONFIG", c.sitesConfig);
         c.schemaRegistryUrl = env.getOrDefault("SCHEMA_REGISTRY_URL", c.schemaRegistryUrl);
+        c.predictionApiKey = env.getOrDefault("PREDICTION_API_KEY", c.predictionApiKey);
         c.alertThresholdOn = doubleOrNull(env, "ALERT_THRESHOLD_ON");
         c.alertThresholdOff = doubleOrNull(env, "ALERT_THRESHOLD_OFF");
         c.alertKOn = intOrNull(env, "ALERT_K_ON");

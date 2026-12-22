@@ -60,7 +60,7 @@ def window_features(events: Iterable[Mapping[str, float]]) -> Dict[str, float]:
     out = {}
     for c in CHANNELS:
         mean, std, mn, mx = _stats_from_sums(*acc[c])
-        for name, val in zip(STATS, (mean, std, mn, mx)):
+        for name, val in zip(STATS, (mean, std, mn, mx), strict=True):
             out[f"{c.lower()}_{name}"] = val
     return out
 

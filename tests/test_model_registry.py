@@ -9,9 +9,10 @@ from fastapi.testclient import TestClient
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
+import promote_model  # noqa: E402
+
 from api.app import main  # noqa: E402
 from api.app.registry import ModelStore, fingerprint  # noqa: E402
-import promote_model  # noqa: E402
 
 IMAGE = os.path.join(ROOT, "ml_model", "artifacts")
 CHALLENGER = os.path.join(ROOT, "tests", "fixtures", "models", "challenger")

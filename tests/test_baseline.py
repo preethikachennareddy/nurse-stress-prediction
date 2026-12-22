@@ -25,7 +25,7 @@ def test_zscores_use_only_earlier_full_windows():
     w = _windows(sparse_every=5)
     warm = 3
     out = bl.add_relative_features(w, W, warmup_minutes=warm * W / 60)
-    for nurse, g in out.groupby("id"):
+    for _nurse, g in out.groupby("id"):
         g = g.sort_values("window_start")
         x = g[list(FEATURE_NAMES)].to_numpy()
         full = g["n_events"].to_numpy() >= bl.MIN_FILL * FULL
@@ -83,7 +83,7 @@ def _offset_dominated(n_nurses=8, n=240, seed=1):
         for i, y in enumerate(labels):
             rows.append({"id": f"N{k}", "window_start": i * W * 1000, "n_events": FULL, "label": int(y),
                          "label_purity": 1.0,
-                         **dict(zip(FEATURE_NAMES, offset + 1.0 * y + rng.normal(0, 0.5, len(FEATURE_NAMES))))})
+                         **dict(zip(FEATURE_NAMES, offset + 1.0 * y + rng.normal(0, 0.5, len(FEATURE_NAMES)), strict=True))})
     return pd.DataFrame(rows)
 
 

@@ -71,7 +71,9 @@ def test_throughput_line_names_the_highest_load_that_kept_up():
 
 def test_renders_every_number_from_the_sources():
     block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False), benchmark=BENCHMARK,
-                       drills=DRILLS, lifecycle=LIFECYCLE, schema=SCHEMA)
+                       drills=DRILLS, lifecycle=LIFECYCLE, schema=SCHEMA,
+                       coverage={"checked_at": "2026-12-22T09:00:00+00:00", "source": {"kind": "local"}, "python": {"line_percent": 80.0, "lines": 10},
+                                 "java": {"line_percent": 70.0, "lines": 10, "branch_percent": 60.0}})
     assert block.startswith(urr.START) and block.endswith(urr.END)
     assert "| Random row split (the original setup, leaks near-duplicate rows) | 0.912 |" in block
     assert "| Held-out nurses | 0.401 |" in block
@@ -91,7 +93,7 @@ def test_renders_every_number_from_the_sources():
 
 def test_missing_sources_give_a_todo_not_numbers():
     block = urr.render(None, None, None)
-    assert block.count("TODO") == 8
+    assert block.count("TODO") == 11
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 
@@ -221,3 +223,12 @@ def test_schema_line_comes_from_the_schema_report():
     assert "Flink decoded both (7,737 from v2, 7,739 from v3 events)" in block
     assert "6D (v2): 0 windows; BG (v3): 8 windows" in block and "simulated" in block
     assert "**FAILED**" in urr.render(None, None, schema={**SCHEMA, "passed": False})
+
+
+def test_coverage_badges_come_from_the_coverage_report():
+    cov = {"checked_at": "2026-12-22T09:00:00+00:00", "source": {"kind": "local"}, "python": {"line_percent": 80.2, "lines": 3225},
+           "java": {"line_percent": 77.3, "lines": 973, "branch_percent": 67.7}}
+    block = urr.render(None, None, coverage=cov)
+    assert "https://img.shields.io/badge/Python_coverage-80.2%25-green" in block
+    assert "https://img.shields.io/badge/Java_coverage-77.3%25-yellow" in block
+    assert "Python 80.2% of 3,225 lines; Java 77.3% of 973 lines (67.7% of branches)" in block

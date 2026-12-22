@@ -33,6 +33,8 @@ public class PredictionAsyncFunction extends RichAsyncFunction<WindowFeatures, P
     private final int maxAttempts;
     private final long requestTimeoutMs;
     private final long backoffMs;
+    /** Sent as X-API-Key when set (API_KEYS on the API side). */
+    private String apiKey;
 
     private transient HttpClient client;
     private transient ObjectMapper mapper;
@@ -42,6 +44,16 @@ public class PredictionAsyncFunction extends RichAsyncFunction<WindowFeatures, P
         this.maxAttempts = maxAttempts;
         this.requestTimeoutMs = requestTimeoutMs;
         this.backoffMs = backoffMs;
+    }
+
+    public PredictionAsyncFunction withApiKey(String key) {
+        this.apiKey = key == null || key.isBlank() ? null : key;
+        return this;
+    }
+
+    /** Request id the API logs with this call: site/nurse/window start, so a window can be traced. */
+    static String requestId(WindowFeatures w) {
+        return w.site + "/" + w.nurseId + "/" + w.windowStartMs;
     }
 
     @Override
@@ -82,12 +94,16 @@ public class PredictionAsyncFunction extends RichAsyncFunction<WindowFeatures, P
     public void asyncInvoke(WindowFeatures w, ResultFuture<Prediction> resultFuture) {
         HttpRequest request;
         try {
-            request = HttpRequest.newBuilder()
+            HttpRequest.Builder b = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/v1/predict"))
                     .timeout(Duration.ofMillis(requestTimeoutMs))
                     .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody(w)))
-                    .build();
+                    .header("X-Request-ID", requestId(w))
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody(w)));
+            if (apiKey != null) {
+                b.header("X-API-Key", apiKey);
+            }
+            request = b.build();
         } catch (Exception e) {
             resultFuture.complete(Collections.singleton(Prediction.failed(w, "bad request: " + e)));
             return;
@@ -106,7 +122,8 @@ public class PredictionAsyncFunction extends RichAsyncFunction<WindowFeatures, P
                             return CompletableFuture.completedFuture(Prediction.failed(w, "bad response: " + e));
                         }
                     }
-                    boolean retryable = err != null || resp.statusCode() >= 500;
+                    // 429: rate-limited, retried after the backoff like a 5xx.
+                    boolean retryable = err != null || resp.statusCode() >= 500 || resp.statusCode() == 429;
                     String msg = err != null ? err.toString()
                             : "HTTP " + resp.statusCode() + ": " + truncate(resp.body());
                     if (retryable && attempt < maxAttempts) {

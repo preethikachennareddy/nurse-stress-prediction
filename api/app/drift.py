@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Dict, List, Sequence
+from typing import Any, Dict, List, Sequence
 
 import numpy as np
 from prometheus_client import Gauge
@@ -42,7 +42,7 @@ def histogram_share(values: Sequence[float], edges: Sequence[float]) -> List[flo
     return list(counts / max(len(values), 1))
 
 
-def compute_drift(reference: dict, rows: List[dict]) -> Dict[str, float]:
+def compute_drift(reference: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, float]:
     """Pure function: PSI per signal for a batch of prediction rows."""
     out: Dict[str, float] = {}
     if not rows:
@@ -60,7 +60,7 @@ def compute_drift(reference: dict, rows: List[dict]) -> Dict[str, float]:
 
 
 class DriftMonitor(threading.Thread):
-    def __init__(self, influx, reference: dict, interval_s: int, window_min: int):
+    def __init__(self, influx: Any, reference: Dict[str, Any], interval_s: int, window_min: int):
         super().__init__(daemon=True, name="drift-monitor")
         self.influx = influx
         self.reference = reference

@@ -34,8 +34,21 @@ from collections import Counter
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, FLINK, KAFKA, SensorDecoder, compose, dlq_since, fail, get_json, influx, log, run_source, running_job,  # noqa: E402
-                    wait_for)
+from common import (  # noqa: E402
+    API,
+    FLINK,
+    KAFKA,
+    SensorDecoder,
+    compose,
+    dlq_since,
+    fail,
+    get_json,
+    influx,
+    log,
+    run_source,
+    running_job,
+    wait_for,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NURSE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")

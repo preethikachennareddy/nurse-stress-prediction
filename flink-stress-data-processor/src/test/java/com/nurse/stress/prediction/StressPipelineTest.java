@@ -51,7 +51,10 @@ class StressPipelineTest {
             String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             byte[] resp;
             int code;
-            if (body.contains("\"nurse_id\":\"BROKEN\"")) {
+            if (!"test-key".equals(ex.getRequestHeaders().getFirst("X-API-Key"))) {
+                code = 401;  // the job must send PREDICTION_API_KEY
+                resp = "no key".getBytes(StandardCharsets.UTF_8);
+            } else if (body.contains("\"nurse_id\":\"BROKEN\"")) {
                 code = 500;
                 resp = "boom".getBytes(StandardCharsets.UTF_8);
             } else {
@@ -100,6 +103,7 @@ class StressPipelineTest {
         ALERTS.clear();
         JobConfig cfg = new JobConfig();
         cfg.predictionUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        cfg.predictionApiKey = "test-key";
         cfg.outOfOrdernessMs = 5000;
         cfg.allowedLatenessMs = 10000;
         cfg.asyncTimeoutMs = 20000;

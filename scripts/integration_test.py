@@ -25,9 +25,26 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, GRAFANA, KAFKA, WEBHOOK, fail, get_json, http_status, influx, log, prom,  # noqa: E402
-                    prom_vector, run_source, running_job, wait_for)
 import latency  # noqa: E402
+
+from common import (  # noqa: E402
+    API,
+    API_KEY,
+    GRAFANA,
+    KAFKA,
+    WEBHOOK,
+    fail,
+    get_json,
+    http_status,
+    influx,
+    log,
+    prom,
+    prom_vector,
+    run_source,
+    running_job,
+    wait_for,
+)
+from common import compose_output as compose  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OP = "flink_taskmanager_job_task_operator_"
@@ -54,7 +71,8 @@ def _finite(v):
     return v is not None and math.isfinite(v)
 
 
-def measure_latency(window_s, out=os.path.join(ROOT, "reports", "e2e_latency.json")):
+def measure_latency(window_s, out=None):
+    out = out or os.path.join(ROOT, "reports", "e2e_latency.json")
     """Steady-state end-to-end latency from InfluxDB, cross-checked with the Flink histogram.
 
     Fails instead of logging NaN: the Prometheus p95 is NaN until the histogram has
@@ -144,6 +162,38 @@ def check_explain(site, nurse):
         fail("stored window was scored by another model than the one serving")
     log(f"explain OK: {site}/{nurse} window {e['window_start_ms']} ({e['stored_prediction']['stress_label']}): "
         f"{e['reasons'][0]['text']}")
+
+
+def check_api_security(model):
+    """Writes need a key, a wrong key is refused, request ids come back, and the API logs are
+    JSON lines carrying the request id Flink sends (site/nurse/window_start)."""
+    import urllib.request
+    body = json.dumps({"nurse_id": "6D", "window_seconds": model["window_seconds"],
+                       "features": {f: 1.0 for f in model["feature_names"]}}).encode()
+
+    def post(headers):
+        req = urllib.request.Request(f"{API}/v1/predict", data=body, method="POST",
+                                     headers={"Content-Type": "application/json", **headers})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, r.headers  # case-insensitive lookups
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers
+
+    if post({})[0] != 401 or post({"X-API-Key": "not-a-key"})[0] != 401:
+        fail("POST /v1/predict without a valid key was not refused")
+    status, headers = post({"X-API-Key": API_KEY, "X-Request-ID": "integration-check-1"})
+    if status != 200 or headers.get("X-Request-ID") != "integration-check-1":
+        fail(f"POST /v1/predict with the ops key: {status}, request id {headers.get('X-Request-ID')}")
+    logs = compose("logs", "--no-log-prefix", "--tail", "400", "stress-prediction-service")
+    lines = [json.loads(x) for x in logs.splitlines() if x.startswith("{")]
+    flink = [x for x in lines if x.get("principal") == "flink" and x.get("path") == "/v1/predict"]
+    if not flink or not all(x.get("request_id", "").count("/") == 2 for x in flink):
+        fail("no JSON access log line for a Flink call with a site/nurse/window request id")
+    if API_KEY in logs or "local-flink-key" in logs:
+        fail("an API key appears in the API logs")
+    log(f"API security OK: 401 without or with a wrong key, 200 with a key; {len(flink)} Flink calls in "
+        f"the JSON access log, e.g. request id {flink[-1]['request_id']}")
 
 
 def check_alerts():
@@ -236,6 +286,7 @@ def main():
     measure_latency(model["window_seconds"])
     check_sites({"ward-a": "6D", "ward-b": "BG"})
     check_explain("ward-a", "6D")
+    check_api_security(model)
     check_alerts()
 
     dash = get_json(f"{GRAFANA}/api/search?query=", auth="admin:admin")

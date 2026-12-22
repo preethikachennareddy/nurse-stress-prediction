@@ -8,6 +8,8 @@ write_files:
     permissions: "0600"
     content: |
       GRAFANA_ADMIN_PASSWORD=${grafana_admin_password}
+      API_KEYS=flink:${api_key_flink}:0,ops:${api_key_ops}
+      FLINK_API_KEY=${api_key_flink}
 runcmd:
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker ubuntu

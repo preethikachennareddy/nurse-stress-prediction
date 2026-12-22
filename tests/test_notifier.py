@@ -5,8 +5,9 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "notifier"))
-import notifier as nt  # noqa: E402
 from prometheus_client import REGISTRY  # noqa: E402
+
+import notifier as nt  # noqa: E402
 
 OPEN = {"alert_id": "6D:1000", "nurse_id": "6D", "status": "open", "reason": "sustained_high",
         "window_start_ms": 1_000, "opened_window_start_ms": 1_000, "p_high": 0.8312, "threshold_on": 0.6,

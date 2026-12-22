@@ -31,7 +31,7 @@ class InfluxClient:
                 cols = series["columns"]
                 tags = series.get("tags", {})
                 for values in series["values"]:
-                    rows.append({**tags, **dict(zip(cols, values))})
+                    rows.append({**tags, **dict(zip(cols, values, strict=True))})
         return rows
 
     @staticmethod

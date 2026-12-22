@@ -19,7 +19,7 @@ def load_sites(path: str) -> Dict[str, Dict[str, Any]]:
         return {}
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
-    sites = doc.get("sites", {})
+    sites: Dict[str, Dict[str, Any]] = doc.get("sites", {})
     bad = [s for s in sites if not SITE_ID_RE.match(s)]
     if bad:
         raise ValueError(f"invalid site ids in {path}: {bad}")

@@ -115,7 +115,7 @@ def step(s: AlertState, prm: AlertParams, window_start: int, p_high: float) -> L
 def run(prm: AlertParams, starts: Sequence[int], p_high: Sequence[float]) -> List[AlertEvent]:
     s = AlertState()
     events: List[AlertEvent] = []
-    for ws, p in zip(starts, p_high):
+    for ws, p in zip(starts, p_high, strict=True):
         events += step(s, prm, int(ws), float(p))
     return events
 

@@ -16,3 +16,14 @@ services:
       GF_SECURITY_COOKIE_SECURE: "false"   # plain HTTP demo; put TLS in front for anything real
       GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
       GF_EXPLORE_ENABLED: "false"          # viewers see dashboards, not ad-hoc queries
+
+  # The API port is not opened by the security group, but the keys are real anyway:
+  # cloud-init writes API_KEYS and FLINK_API_KEY from Terraform's random_password.
+  stress-prediction-service:
+    environment:
+      API_KEYS: ${API_KEYS:?set API_KEYS}
+      API_ANONYMOUS_READ: "false"
+
+  jobmanager:
+    environment:
+      PREDICTION_API_KEY: ${FLINK_API_KEY:?set FLINK_API_KEY}

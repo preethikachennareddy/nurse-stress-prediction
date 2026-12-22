@@ -14,8 +14,16 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import register_schemas  # noqa: E402
 from replay import battery_level, encode_avro, load_schema  # noqa: E402
-from schema_registry import (CURRENT_VERSION, SUBJECT, RegistryError, SchemaRegistry, frame,  # noqa: E402
-                             schema_path, schema_text, unframe)
+from schema_registry import (  # noqa: E402
+    CURRENT_VERSION,
+    SUBJECT,
+    RegistryError,
+    SchemaRegistry,
+    frame,
+    schema_path,
+    schema_text,
+    unframe,
+)
 
 SCHEMAS = os.path.join(ROOT, "schemas")
 

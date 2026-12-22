@@ -16,6 +16,8 @@ GRAFANA = "http://localhost:3000"
 KAFKA = "localhost:29092"
 WEBHOOK = "http://localhost:8099"
 SCHEMA_REGISTRY = "http://localhost:8085"
+# Operator key for the prediction API (docker-compose.yml default; set API_KEY for another stack).
+API_KEY = os.environ.get("API_KEY", "local-ops-key")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "data"))
 
@@ -31,6 +33,8 @@ def log(msg):
 
 def get_json(url, timeout=5, auth=None):
     req = urllib.request.Request(url)
+    if url.startswith(API) and API_KEY:
+        req.add_header("X-API-Key", API_KEY)
     if auth:
         import base64
         req.add_header("Authorization", "Basic " + base64.b64encode(auth.encode()).decode())
@@ -52,7 +56,7 @@ def influx(q):
     for res in get_json(url).get("results", []):
         for s in res.get("series", []):
             for v in s["values"]:
-                rows.append({**s.get("tags", {}), **dict(zip(s["columns"], v))})
+                rows.append({**s.get("tags", {}), **dict(zip(s["columns"], v, strict=True))})
     return rows
 
 
@@ -118,6 +122,10 @@ def running_job():
 def compose(*args):
     log("docker compose " + " ".join(args))
     subprocess.run(["docker", "compose", *args], check=True)
+
+
+def compose_output(*args):
+    return subprocess.run(["docker", "compose", *args], check=True, capture_output=True, text=True).stdout
 
 
 def fail(msg):

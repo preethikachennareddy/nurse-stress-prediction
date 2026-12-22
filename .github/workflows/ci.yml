@@ -77,6 +77,55 @@ jobs:
       - name: Coverage summary (copied into reports/coverage.json from one CI run)
         run: python3 scripts/coverage_summary.py --java flink-stress-data-processor/target/site/jacoco/jacoco.csv --print
 
+  kubernetes:
+    name: Kubernetes (Helm chart + Flink Kubernetes Operator in kind)
+    needs: [python, java]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: nurse-stress-prediction
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r scripts/requirements.txt
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.31.4
+      - name: Install kind
+        run: |
+          curl -fsSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.27.0/kind-linux-amd64
+          sudo install -m 0755 kind /usr/local/bin/kind && rm kind
+      - name: helm lint
+        run: helm lint deploy/helm/nurse-stress -f deploy/helm/nurse-stress/values-kind.yaml --set-file sitesJson=config/sites.ci.json
+      - name: Build the images this repo owns
+        run: docker compose build stress-prediction-service jobmanager csv-producer
+      - name: kind cluster, Flink Kubernetes Operator, chart
+        run: deploy/kind/up.sh
+      - name: Smoke test (operator status, windows scored, TaskManager and JobManager pods deleted)
+        run: python scripts/k8s_smoke_test.py
+      - name: Results
+        if: always()
+        run: cat reports/k8s_smoke.json || true
+      - name: Logs on failure
+        if: failure()
+        run: |
+          kubectl -n nurse-stress get pods,jobs,flinkdeployment -o wide || true
+          kubectl -n nurse-stress describe flinkdeployment stress-job || true
+          kubectl -n flink-operator logs deploy/flink-kubernetes-operator --tail 200 || true
+          kubectl -n nurse-stress logs deploy/stress-job --tail 200 || true
+          kubectl -n nurse-stress logs -l component=taskmanager --tail 100 || true
+          kubectl -n nurse-stress logs deploy/stress-api --tail 50 || true
+          kubectl -n nurse-stress logs deploy/csv-producer --tail 30 || true
+          kubectl -n nurse-stress get events --sort-by=.lastTimestamp | tail -40 || true
+      - name: Tear down
+        if: always()
+        run: kind delete cluster --name nurse-stress || true
+
   deploy:
     name: Deploy config (terraform validate, public compose override)
     runs-on: ubuntu-latest

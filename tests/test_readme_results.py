@@ -71,7 +71,7 @@ def test_throughput_line_names_the_highest_load_that_kept_up():
 
 def test_renders_every_number_from_the_sources():
     block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False), benchmark=BENCHMARK,
-                       drills=DRILLS, lifecycle=LIFECYCLE, schema=SCHEMA, backfill=BACKFILL,
+                       drills=DRILLS, lifecycle=LIFECYCLE, schema=SCHEMA, backfill=BACKFILL, k8s=K8S,
                        coverage={"checked_at": "2026-12-22T09:00:00+00:00", "source": {"kind": "local"}, "python": {"line_percent": 80.0, "lines": 10},
                                  "java": {"line_percent": 70.0, "lines": 10, "branch_percent": 60.0}})
     assert block.startswith(urr.START) and block.endswith(urr.END)
@@ -93,7 +93,7 @@ def test_renders_every_number_from_the_sources():
 
 def test_missing_sources_give_a_todo_not_numbers():
     block = urr.render(None, None, None)
-    assert block.count("TODO") == 12
+    assert block.count("TODO") == 13
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 
@@ -246,3 +246,16 @@ def test_backfill_line_comes_from_the_backfill_report():
     assert "scored with 40 events got 20 more" in block and "with all 60 (one point, not two)" in block
     assert "filled the 8 of 8 windows" in block and "9 windows written in 4.6 s" in block
     assert "second run: 0 written (idempotent)" in block
+
+
+K8S = {"checked_at": "2026-12-22T11:00:00+00:00", "source": {"kind": "local"}, "passed": True,
+       "kubernetes": "v1.31.4", "seconds_to_job_running": 41.5, "windows_scored": 40, "sites_scored": ["ward-a", "ward-b"],
+       "checkpoints_completed": 3, "taskmanager_pod_deleted": {"seconds_to_new_windows": 52.1},
+       "jobmanager_pod_deleted": {"seconds_to_new_windows": 77.3, "restored_checkpoint_id": 9}}
+
+
+def test_k8s_line_comes_from_the_smoke_report():
+    block = urr.render(None, None, k8s=K8S)
+    assert "in kind (v1.31.4): job RUNNING 41.5 s" in block and "3 checkpoints, 40 windows in all" in block
+    assert "new windows 52.1 s after the delete" in block and "resumed from checkpoint 9" in block
+    assert "new windows 77.3 s after the delete" in block

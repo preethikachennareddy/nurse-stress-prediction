@@ -1,0 +1,8 @@
+nurse-stress {{ .Chart.Version }} in namespace {{ .Release.Namespace }}.
+
+  kubectl -n {{ .Release.Namespace }} get flinkdeployment stress-job   # JOB STATUS RUNNING, LIFECYCLE STABLE
+  kubectl -n {{ .Release.Namespace }} port-forward svc/stress-api 8000:5000
+  kubectl -n {{ .Release.Namespace }} port-forward svc/stress-job-rest 8081:8081   # Flink UI
+  kubectl -n {{ .Release.Namespace }} port-forward svc/influxdb 8086:8086
+
+Grafana, Prometheus and the alert notifier are not in this chart yet (docs/kubernetes.md).

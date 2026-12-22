@@ -6,6 +6,7 @@ repos:
     hooks:
       - id: check-yaml
         args: [--allow-multiple-documents]
+        exclude: ^deploy/helm/.*/templates/   # Go templates, checked by helm lint (CI job kubernetes)
       - id: check-json
       - id: check-merge-conflict
       - id: check-added-large-files

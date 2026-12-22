@@ -3,7 +3,7 @@
 PY ?= python3
 E2E_ENV := MALFORMED_RATE=0.01 LATE_RATE=0 REPLAY_SPEED=4 SITES_FILE=sites.ci.json WEBHOOK_FAIL_FIRST=2 PRODUCER_SCHEMA_VERSIONS=2,3
 
-.PHONY: help install lint typecheck fmt test test-java coverage check up down e2e data-quality backfill readme dashboards
+.PHONY: help install lint typecheck fmt test test-java coverage check up down e2e data-quality k8s-up k8s-test backfill readme dashboards
 
 help: ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -56,6 +56,12 @@ e2e: ## the CI end-to-end suite against a fresh stack with the CI settings
 
 data-quality: ## check a training file against the data contract (DATA=/path/to/merged_data.csv)
 	cd ml_model && $(PY) -m stress_ml.quality --data $(DATA) --out ../reports/data_quality.json
+
+k8s-up: ## kind cluster + Flink Kubernetes Operator + Helm chart (needs images: docker compose build)
+	deploy/kind/up.sh
+
+k8s-test: ## Kubernetes smoke test against the kind cluster (operator status, pod deletions)
+	$(PY) scripts/k8s_smoke_test.py
 
 backfill: ## re-score late-event and failed-prediction windows still in Kafka (idempotent)
 	$(PY) scripts/backfill.py

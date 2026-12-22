@@ -1,0 +1,19 @@
+# What CI installs into kind (scripts/k8s_smoke_test.py): images loaded with `kind load`, CI
+# keys, the CI site rules, a faster replay with some malformed events.
+images:
+  pullPolicy: Never
+api:
+  keys: "flink:ci-flink-key:0,ops:ci-ops-key"
+  flinkKey: ci-flink-key
+  anonymousRead: false
+# Sites: CI installs with --set-file sitesJson=config/sites.ci.json (the compose CI rules).
+producer:
+  replaySpeed: "4"
+  malformedRate: "0.01"
+  lateRate: "0"
+  schemaVersions: "2,3"
+flink:
+  jobManager: {memory: 1024m, cpu: 0.25}
+  taskManager: {memory: 1280m, cpu: 0.5}
+kafka:
+  resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 1Gi}}

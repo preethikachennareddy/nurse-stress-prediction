@@ -41,6 +41,8 @@ Unit-test line coverage: Python 79.6% of 3,289 lines; Java 77.3% of 973 lines (6
 **Schema evolution (passed):** the registry holds versions [1, 2, 3] of `stress-topic-value` under BACKWARD and refused a change that adds a required field; two producers on different versions ran at once and Flink decoded both (11,879 from v2, 11,892 from v3 events); `battery_min` reached InfluxDB only for the nurse whose producer writes v3 (6D (v2): 0 windows; BG (v3): 12 windows); an unknown schema id and a truncated framed record went to the DLQ with no job restart. `battery_level` is simulated. Source: [`reports/schema_evolution.json`](reports/schema_evolution.json) ([CI run 51013681687](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51013681687), commit `2ad4d3e`).
 
 **Backfill (passed):** a window Flink had scored with 40 events got 20 more after the allowed lateness; the backfill rebuilt it from Kafka with all 60 (one point, not two), and filled the 10 of 10 windows the API-down drill had dead-lettered. First run: 11 windows written in 4.4 s; second run: 0 written (idempotent). Source: [`reports/backfill.json`](reports/backfill.json) ([CI run 51023591311](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51023591311), commit `6c4b85d`).
+
+**Kubernetes (passed):** Helm chart plus the Flink Kubernetes Operator in kind (v1.31.4): job RUNNING 75.8 s after the smoke test started, windows from both sites (ward-a, ward-b), 2 checkpoints, 50 windows in all. TaskManager pod deleted: job restarted, new windows 30.5 s after the delete. JobManager pod deleted: same job resumed from checkpoint 2 (Kubernetes HA), new windows 64.8 s after the delete. Source: [`reports/k8s_smoke.json`](reports/k8s_smoke.json) ([CI run 51036570383](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51036570383), commit `bcbbf38`).
 <!-- RESULTS:END -->
 
 ## Highlights
@@ -298,6 +300,7 @@ sequence against the live stack (`scripts/model_lifecycle_test.py`).
 | Load test (on demand) | Clean stack per config, LOAD_MULTIPLIER × parallelism matrix; throughput per hop, lag, busy time, CPU per container; writes `reports/benchmark.json` and [`docs/benchmarks.md`](docs/benchmarks.md) | `python scripts/benchmark.py`, or the *Benchmark* workflow (`workflow_dispatch`) |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
 | Data contract | Avro schema, Java and Python validation agree with `schemas/data_contract.json`; pandera drops contract-breaking training rows (reported by rule), fails on wrong units or broken window invariants | `pytest tests/test_data_contract.py`, `DataContractTest` |
+| Kubernetes | Chart + operator in kind: FlinkDeployment STABLE/RUNNING, windows scored, TaskManager and JobManager pods deleted, job resumes from a restored checkpoint (same job id); chart kept in step with compose | `deploy/kind/up.sh && python scripts/k8s_smoke_test.py` (CI job `kubernetes`), `pytest tests/test_helm_chart.py` |
 | Backfill | A window gets events after the allowed lateness; the backfill rebuilds it with all of them (features and score checked, still one point) and fills the windows the API-down drill dead-lettered; a second run writes nothing | `python scripts/backfill_test.py` (last in CI) |
 | Lint and types | ruff (pyflakes, pycodestyle, import order, bugbear); `mypy --strict` on the API and the registry client; Spotless on Java (unused imports, whitespace); pre-commit hygiene hooks | `make lint typecheck`, or `pre-commit run --all-files` |
 | Coverage | pytest-cov and JaCoCo; CI fails under 75% (Python) or 70% (Java) of lines | `make coverage` |
@@ -309,10 +312,11 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
 
 | Doc | For |
 |---|---|
+| [`docs/kubernetes.md`](docs/kubernetes.md) | The Helm chart and the Flink Kubernetes Operator: kind quick start, what the smoke test checks, installing on a real cluster, what is not covered yet |
 | [`docs/data-contract.md`](docs/data-contract.md) | Every event field with its rule and unit, what happens when a rule is broken, how training data is checked |
 | [`docs/runbook.md`](docs/runbook.md) | 7 failure scenarios: what you see, how to confirm, what to do; 5 of them are broken on purpose in CI |
 | [`docs/onboarding-a-new-site.md`](docs/onboarding-a-new-site.md) | Adding a hospital or ward: questions to ask, site id, per-site alert rule, go-live checklist |
-| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted, how schemas evolve, how windows are backfilled |
+| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted, how schemas evolve, how windows are backfilled, how Flink runs on Kubernetes |
 | [`deploy/`](deploy/README.md) | Terraform for one VM with public read-only Grafana, and its monthly cost |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | Measured throughput limits and the bottleneck found |
 
@@ -324,6 +328,13 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
   `config/sites.json`. The field was added to the Avro schema with a default, and the
   Flink deserializer still reads events written with the old schema (they land in site
   `default`), so a site's gateway can be upgraded after the pipeline.
+
+- **Kubernetes, with the Flink Kubernetes Operator.** A Helm chart
+  ([`deploy/helm/nurse-stress`](deploy/helm/nurse-stress)) runs Kafka (KRaft), the Schema
+  Registry, InfluxDB, the API and the replay. The Flink job is a `FlinkDeployment` with
+  Kubernetes HA and savepoint upgrades. CI installs it into kind, deletes the TaskManager pod and
+  then the JobManager pod, and requires the job to continue from its checkpoint.
+  → [docs/kubernetes.md](docs/kubernetes.md), [ADR 0009](docs/adr/0009-flink-kubernetes-operator.md)
 
 - **One data contract, enforced everywhere.** [`schemas/data_contract.json`](schemas/data_contract.json)
   holds the field rules, ranges, id patterns and lateness bounds. The Python validation and the

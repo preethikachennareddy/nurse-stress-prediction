@@ -26,6 +26,11 @@ import java.util.regex.Pattern;
 public final class EventValidator {
     public static final Pattern NURSE_ID = Pattern.compile("^[A-Za-z0-9_-]{1,32}$");
 
+    /** Sensor fields and their inclusive ranges: schemas/data_contract.json (DataContractTest). */
+    static final String[] SENSOR_NAMES = {"X", "Y", "Z", "EDA", "HR", "TEMP"};
+    static final double[][] RANGES = {{-128, 128}, {-128, 128}, {-128, 128}, {0, 100}, {25, 250}, {15, 45}};
+    static final double[] BATTERY_RANGE = {0, 100};
+
     static final DateTimeFormatter FORMATTER = new DateTimeFormatterBuilder()
             .appendPattern("yyyy-MM-dd HH:mm:ss")
             .optionalStart()
@@ -67,9 +72,9 @@ public final class EventValidator {
         } catch (DateTimeParseException e) {
             return ParsedRecord.invalid("bad_timestamp", "cannot parse '" + datetime + "'", id);
         }
-        String[] names = {"X", "Y", "Z", "EDA", "HR", "TEMP"};
+        String[] names = SENSOR_NAMES;
         Float[] values = {x, y, z, eda, hr, temp};
-        double[][] ranges = {{-128, 128}, {-128, 128}, {-128, 128}, {0, 100}, {25, 250}, {15, 45}};
+        double[][] ranges = RANGES;
         for (int i = 0; i < values.length; i++) {
             if (values[i] == null) {
                 return ParsedRecord.invalid("missing_field", names[i] + " is null", id);
@@ -82,7 +87,7 @@ public final class EventValidator {
         }
         SensorEvent e = new SensorEvent(id, eventTime, x, y, z, eda, hr, temp, 0L);
         e.site = site == null ? Sites.DEFAULT : site;
-        if (battery != null && battery >= 0f && battery <= 100f) {
+        if (battery != null && battery >= BATTERY_RANGE[0] && battery <= BATTERY_RANGE[1]) {
             e.batteryLevel = battery;
         }
         return ParsedRecord.valid(e);

@@ -297,6 +297,7 @@ sequence against the live stack (`scripts/model_lifecycle_test.py`).
 | Runbook drills | Prediction API stopped mid-stream (job keeps running, windows go to the DLQ, scoring resumes by itself); Kafka broker restarted (job recovers without a hand on it) | `python scripts/runbook_drills.py` |
 | Load test (on demand) | Clean stack per config, LOAD_MULTIPLIER × parallelism matrix; throughput per hop, lag, busy time, CPU per container; writes `reports/benchmark.json` and [`docs/benchmarks.md`](docs/benchmarks.md) | `python scripts/benchmark.py`, or the *Benchmark* workflow (`workflow_dispatch`) |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
+| Data contract | Avro schema, Java and Python validation agree with `schemas/data_contract.json`; pandera drops contract-breaking training rows (reported by rule), fails on wrong units or broken window invariants | `pytest tests/test_data_contract.py`, `DataContractTest` |
 | Backfill | A window gets events after the allowed lateness; the backfill rebuilds it with all of them (features and score checked, still one point) and fills the windows the API-down drill dead-lettered; a second run writes nothing | `python scripts/backfill_test.py` (last in CI) |
 | Lint and types | ruff (pyflakes, pycodestyle, import order, bugbear); `mypy --strict` on the API and the registry client; Spotless on Java (unused imports, whitespace); pre-commit hygiene hooks | `make lint typecheck`, or `pre-commit run --all-files` |
 | Coverage | pytest-cov and JaCoCo; CI fails under 75% (Python) or 70% (Java) of lines | `make coverage` |
@@ -308,6 +309,7 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
 
 | Doc | For |
 |---|---|
+| [`docs/data-contract.md`](docs/data-contract.md) | Every event field with its rule and unit, what happens when a rule is broken, how training data is checked |
 | [`docs/runbook.md`](docs/runbook.md) | 7 failure scenarios: what you see, how to confirm, what to do; 5 of them are broken on purpose in CI |
 | [`docs/onboarding-a-new-site.md`](docs/onboarding-a-new-site.md) | Adding a hospital or ward: questions to ask, site id, per-site alert rule, go-live checklist |
 | [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted, how schemas evolve, how windows are backfilled |
@@ -322,6 +324,13 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
   `config/sites.json`. The field was added to the Avro schema with a default, and the
   Flink deserializer still reads events written with the old schema (they land in site
   `default`), so a site's gateway can be upgraded after the pipeline.
+
+- **One data contract, enforced everywhere.** [`schemas/data_contract.json`](schemas/data_contract.json)
+  holds the field rules, ranges, id patterns and lateness bounds. The Python validation and the
+  pandera training checks read it; `EventValidator.java` and the Avro schema are tested against
+  it. Training drops rows the live pipeline would dead-letter, so the model learns only from data
+  it is served. It also stops on wrong units or broken feature invariants.
+  → [docs/data-contract.md](docs/data-contract.md)
 
 - **Repairing the past, safely.** Late events and windows whose prediction failed are not lost:
   `make backfill` rebuilds each affected window from `stress-topic`, scores it and overwrites

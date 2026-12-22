@@ -154,12 +154,15 @@ def _head_commit():
         return os.environ.get("GITHUB_SHA", "")
 
 
-# Event validation: the same rules as EventValidator.java (ids, ranges, timestamp format).
-NURSE_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-SITE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-DEFAULT_SITE = "default"
-RANGES = {"X": (-128, 128), "Y": (-128, 128), "Z": (-128, 128), "EDA": (0, 100), "HR": (25, 250),
-          "TEMP": (15, 45)}
+# Event validation: the rules of schemas/data_contract.json, as EventValidator.java applies them
+# (DataContractTest checks the Java side against the same file).
+with open(os.path.join(ROOT, "schemas", "data_contract.json"), encoding="utf-8") as _fh:
+    CONTRACT = json.load(_fh)
+_FIELDS = CONTRACT["event"]["fields"]
+NURSE_ID = re.compile(_FIELDS["id"]["pattern"])
+SITE_ID = re.compile(_FIELDS["site"]["pattern"])
+DEFAULT_SITE = _FIELDS["site"]["default"]
+RANGES = {c: (_FIELDS[c]["min"], _FIELDS[c]["max"]) for c in ("X", "Y", "Z", "EDA", "HR", "TEMP")}
 
 
 def parse_ts(s):

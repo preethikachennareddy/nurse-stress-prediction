@@ -40,6 +40,7 @@ omit = [
     "*/__init__.py",
     "scripts/integration_test.py", "scripts/checkpoint_recovery_test.py", "scripts/model_lifecycle_test.py",
     "scripts/schema_evolution_test.py", "scripts/runbook_drills.py", "scripts/demo/*",
+    "scripts/backfill_test.py", "scripts/k8s_smoke_test.py",
     "notifier/mock_webhook.py",
 ]
 

@@ -41,6 +41,7 @@ import pandas as pd
 
 from . import data as data_mod
 from . import evaluate as ev
+from . import quality
 from .features import CHANNELS, FEATURE_NAMES, windowed_features
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # ml_model/
@@ -139,6 +140,9 @@ def run(args) -> dict:
         args.data = path
     log(f"loading {args.data or 'Kaggle dataset'}")
     df = data_mod.load(args.data, max_rows=args.max_rows)
+    df, quality_report = quality.check_raw(df)  # drop what the live pipeline would dead-letter
+    log(f"data contract v{quality_report['contract_version']}: dropped {quality_report['rows_dropped']:,} of "
+        f"{quality_report['rows_in']:,} rows {quality_report['failures_by_rule'] or ''}")
     nurses = sorted(df["id"].unique())
     log(f"{len(df):,} rows, {len(nurses)} nurses, label counts {df['label'].value_counts().sort_index().to_dict()}")
     folds = args.folds or None
@@ -148,6 +152,7 @@ def run(args) -> dict:
         "dataset": {"rows": int(len(df)), "nurses": nurses, "synthetic": bool(args.synthetic),
                     "label_counts": {int(k): int(v) for k, v in df["label"].value_counts().sort_index().items()}},
         "cv": cv_name,
+        "data_quality": quality_report,
     }
 
     # 1. Row-level: random split vs nurse split
@@ -160,7 +165,7 @@ def run(args) -> dict:
     log(f"step 2/8: window ablation {args.windows} with LightGBM ({cv_name})")
     win_tables, ablation = {}, {}
     for w in args.windows:
-        wt = windowed_features(df, w)
+        wt = quality.check_windows(windowed_features(df, w))
         wt = wt[wt["label_purity"] >= 0.9].reset_index(drop=True)
         win_tables[w] = wt
         y, g = wt["label"].to_numpy(), wt["id"].to_numpy()

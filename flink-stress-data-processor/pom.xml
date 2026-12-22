@@ -115,6 +115,7 @@
         <includes>
           <include>sensor_event.avsc</include>
           <include>history/*.avsc</include>
+          <include>data_contract.json</include>
         </includes>
       </resource>
       <resource>

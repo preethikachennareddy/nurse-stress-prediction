@@ -1,6 +1,7 @@
 # Training / evaluation (python -m stress_ml.train)
 numpy>=1.26
 pandas>=2.1
+pandera==0.37.1   # data contract checks (stress_ml/quality.py)
 scikit-learn>=1.4
 lightgbm==4.6.0
 torch>=2.2

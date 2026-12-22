@@ -28,6 +28,16 @@ def _plt():
     return plt
 
 
+def _quality_lines(q):
+    """What the data contract (schemas/data_contract.json) dropped before training."""
+    if not q:
+        return []
+    rules = ", ".join(f"`{k}` {v:,}" for k, v in sorted(q["failures_by_rule"].items())) or "none"
+    return [f"Data contract v{q['contract_version']}: {q['rows_dropped']:,} of {q['rows_in']:,} rows "
+            f"({100 * q['fraction_dropped']:.2f}%) were outside the live pipeline's event rules and were dropped, "
+            f"as Flink would dead-letter them. By rule: {rules}. See docs/data-contract.md.", ""]
+
+
 def _save(fig, path):
     fig.tight_layout()
     fig.savefig(path, format="svg", bbox_inches="tight")
@@ -216,6 +226,7 @@ def write_report(r: dict, report_dir: str) -> None:
         f"Evaluation: **{r['cv']}** cross-validation, i.e. every score below is on nurses the model "
         "did not see during training.",
         "",
+        *_quality_lines(r.get("data_quality")),
         "## 1. Random splits overstate accuracy",
         "",
         "The original model scored single 32 Hz rows and was evaluated on a random 80/20 row split. "

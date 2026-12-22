@@ -1,0 +1,40 @@
+{
+  "contract_version": 1,
+  "doc": "Machine-readable data contract (docs/data-contract.md explains it). Python validation (scripts/common.py), the pandera schemas (ml_model/stress_ml/quality.py) and training read the ranges from here; EventValidator.java and the Avro schema are tested against it (DataContractTest.java, tests/test_data_contract.py).",
+  "event": {
+    "avro_subject": "stress-topic-value",
+    "avro_schema": "schemas/sensor_event.avsc",
+    "compatibility": "BACKWARD",
+    "kafka": {"topic": "stress-topic", "key": "nurse id (UTF-8)", "wire_format": "Confluent (magic 0, 4-byte schema id, Avro binary); plain Avro accepted for producers older than the registry"},
+    "fields": {
+      "X":    {"type": "float", "required": true, "min": -128, "max": 128, "unit": "1/64 g", "description": "Accelerometer x axis (Empatica E4, +-2 g range)"},
+      "Y":    {"type": "float", "required": true, "min": -128, "max": 128, "unit": "1/64 g", "description": "Accelerometer y axis"},
+      "Z":    {"type": "float", "required": true, "min": -128, "max": 128, "unit": "1/64 g", "description": "Accelerometer z axis"},
+      "EDA":  {"type": "float", "required": true, "min": 0, "max": 100, "unit": "microsiemens", "description": "Electrodermal activity (skin conductance)"},
+      "HR":   {"type": "float", "required": true, "min": 25, "max": 250, "unit": "beats per minute", "description": "Heart rate from the PPG sensor"},
+      "TEMP": {"type": "float", "required": true, "min": 15, "max": 45, "unit": "degrees Celsius", "description": "Skin temperature"},
+      "id":   {"type": "string", "required": true, "pattern": "^[A-Za-z0-9_-]{1,32}$", "description": "Nurse (wearer) id, pseudonymous"},
+      "datetime": {"type": "string", "required": true, "format": "yyyy-MM-dd HH:mm:ss[.fraction]", "timezone": "UTC", "description": "Sensor sample time (event time)"},
+      "site": {"type": "string", "required": false, "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$", "default": "default", "since_schema_version": 2, "description": "Hospital or ward"},
+      "battery_level": {"type": "float", "required": false, "min": 0, "max": 100, "unit": "percent", "since_schema_version": 3, "on_violation": "field dropped, event kept", "description": "Wearable battery (simulated in this repo)"}
+    },
+    "on_violation": "event goes to stress-dlq with reason missing_field | out_of_range | invalid_id | invalid_site | bad_timestamp | corrupt_avro | unknown_schema | schema_registry_unavailable"
+  },
+  "timeliness": {
+    "out_of_orderness_ms": 5000,
+    "allowed_lateness_ms": 10000,
+    "on_violation": "event goes to stress-late-events; scripts/backfill.py repairs the window"
+  },
+  "training": {
+    "source": "merged_data.csv (Kaggle priyankraval/nurse-stress-prediction-wearable-sensors)",
+    "label": {"column": "label", "values": [0, 1, 2], "meaning": ["no stress", "moderate stress", "high stress"]},
+    "rows_outside_event_ranges": "dropped before windowing, as the live pipeline drops them",
+    "warn_invalid_fraction": 0.05,
+    "fail_invalid_fraction": 0.5
+  },
+  "window": {
+    "sample_rate_hz": 32,
+    "features": "16 = {eda, hr, temp, acc} x {mean, std, min, max}; acc = sqrt(X^2 + Y^2 + Z^2); std is the population standard deviation",
+    "invariants": ["every feature is finite", "std >= 0", "min <= mean <= max per signal", "n_events >= 1", "one row per (site, id, window start)"]
+  }
+}

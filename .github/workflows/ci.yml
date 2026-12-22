@@ -86,13 +86,15 @@ jobs:
         run: docker compose up -d --build
       - name: Integration test
         run: python scripts/integration_test.py
+      - name: Model lifecycle (registry promotion, hot reload, shadow challenger, refused contract)
+        run: python scripts/model_lifecycle_test.py
       - name: Runbook drills (prediction API down, Kafka broker restart)
         run: python scripts/runbook_drills.py
       - name: Checkpoint recovery test (kill TaskManager mid-stream)
         run: python scripts/checkpoint_recovery_test.py
       - name: Results
         if: always()
-        run: cat reports/e2e_latency.json reports/runbook_drills.json reports/checkpoint_recovery.json || true
+        run: cat reports/e2e_latency.json reports/model_lifecycle.json reports/runbook_drills.json reports/checkpoint_recovery.json || true
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -100,6 +102,7 @@ jobs:
           name: e2e-reports
           path: |
             reports/e2e_latency.json
+            reports/model_lifecycle.json
             reports/runbook_drills.json
             reports/checkpoint_recovery.json
           if-no-files-found: ignore

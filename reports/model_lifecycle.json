@@ -1,0 +1,21 @@
+{
+  "checked_at": "2026-12-22T08:09:54+00:00",
+  "source": {
+    "kind": "local"
+  },
+  "champion_before": "SYNTHETIC-placeholder-w30",
+  "challenger": "SYNTHETIC-challenger-w30",
+  "seconds_promote_to_challenger_loaded": 0.6,
+  "shadow_windows": 10,
+  "shadow_agreement": 1.0,
+  "shadow_mean_abs_diff_p_high": 0.0068,
+  "contract_breaking_model_refused": true,
+  "refusal_detail": "window_seconds: serving 30, new 60. Restart the Flink job and the API to change the contract.",
+  "seconds_promote_to_champion_serving": 3.6,
+  "predictions_written_by_promoted_model": 2,
+  "seconds_rollback_to_serving": 2.1,
+  "api_restarted": false,
+  "flink_job_restarted": false,
+  "passed": true,
+  "note": "Both models are placeholders trained on synthetic data: the agreement figure shows the mechanism, not the quality of either model."
+}

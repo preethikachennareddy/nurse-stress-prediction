@@ -31,6 +31,8 @@ model (prediction mix, drift).
 **Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #14 28.1 s after the kill. 56 windows / 52,944 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected (10 more windows were dead-lettered by an earlier drill and are accounted for). Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) ([CI run 51005324174](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51005324174), commit `8466c05`).
 
 **Runbook drills (passed):** prediction API stopped for 30 s: the job kept running (0 exceptions), 10 windows went to the DLQ as `prediction_failed`, and scoring resumed 12.0 s after the API was back; Kafka broker restarted: predictions resumed 9.0 s later with no manual step (same job). Source: [`reports/runbook_drills.json`](reports/runbook_drills.json) ([CI run 51005324174](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51005324174), commit `8466c05`).
+
+**Model lifecycle (passed):** a registry version promoted to challenger was shadow-scoring 0.6 s later (10 windows compared, agreement 100% between two synthetic placeholders); a model with another window size was refused while the old one kept serving; promoted to champion it was answering in 3.6 s and rolled back in 2.1 s, with no API or Flink restart. Source: [`reports/model_lifecycle.json`](reports/model_lifecycle.json) (local run, 2026-12-22).
 <!-- RESULTS:END -->
 
 ## Highlights
@@ -201,6 +203,29 @@ python scripts/update_readme_results.py
 To refresh the latency and recovery results, download the `e2e-reports` artifact of a green CI
 run into `reports/` and run the same script.
 
+### Model lifecycle (MLflow registry, hot reload, champion / challenger)
+
+Training with `--mlflow` logs the run (parameters, every held-out-nurse metric, the report)
+and registers the exported files as a new version of `nurse-stress` in MLflow (SQLite in
+`ml_model/mlflow.db` by default). Serving is by alias:
+
+```bash
+cd ml_model && python -m stress_ml.train --data /path/to/merged_data.csv --mlflow && cd ..
+python scripts/promote_model.py --list
+python scripts/promote_model.py --alias challenger --version 2   # shadow-score it on live traffic
+curl -s localhost:8000/v1/models | python -m json.tool             # agreement, class shares, |ΔP(high)|
+python scripts/promote_model.py --alias champion --version 2     # serve it (no restart)
+python scripts/promote_model.py --alias champion --version 1     # roll back
+```
+
+The promote script copies the version's files into `models/<alias>/` atomically, and the API
+picks them up within `MODEL_RELOAD_S` (5 s). The challenger scores every window in shadow:
+its answers are never returned, and Grafana's *Pipeline health* compares it with the champion.
+A model whose window size or features differ from the running one is refused and the current
+one keeps serving, because the Flink job read that contract at start. The same goes for the
+alert rule: the API logs that the job needs a restart to apply a new one. CI runs the whole
+sequence against the live stack (`scripts/model_lifecycle_test.py`).
+
 ## Testing
 
 | Layer | What | Command |
@@ -209,6 +234,7 @@ run into `reports/` and run the same script.
 | Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity and alert-rule parity with Python**, alert operator (out-of-order scores, re-fires, no-data timer, checkpoint/restore) | `cd flink-stress-data-processor && mvn verify` |
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
 | End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert from each site reaches the webhook with that site's rule, through a simulated webhook outage; the `site` tag from producer to API and Grafana | `python scripts/integration_test.py` |
+| Model lifecycle | Registry versions promoted to challenger and champion and rolled back with no restart; shadow comparison in the API and Prometheus; a model that breaks the window contract is refused | `python scripts/model_lifecycle_test.py` |
 | Runbook drills | Prediction API stopped mid-stream (job keeps running, windows go to the DLQ, scoring resumes by itself); Kafka broker restarted (job recovers without a hand on it) | `python scripts/runbook_drills.py` |
 | Load test (on demand) | Clean stack per config, LOAD_MULTIPLIER × parallelism matrix; throughput per hop, lag, busy time, CPU per container; writes `reports/benchmark.json` and [`docs/benchmarks.md`](docs/benchmarks.md) | `python scripts/benchmark.py`, or the *Benchmark* workflow (`workflow_dispatch`) |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
@@ -220,9 +246,9 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
 
 | Doc | For |
 |---|---|
-| [`docs/runbook.md`](docs/runbook.md) | 7 failure scenarios: what you see, how to confirm, what to do; 4 of them are broken on purpose in CI |
+| [`docs/runbook.md`](docs/runbook.md) | 7 failure scenarios: what you see, how to confirm, what to do; 5 of them are broken on purpose in CI |
 | [`docs/onboarding-a-new-site.md`](docs/onboarding-a-new-site.md) | Adding a hospital or ward: questions to ask, site id, per-site alert rule, go-live checklist |
-| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once |
+| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted |
 | [`deploy/`](deploy/README.md) | Terraform for one VM with public read-only Grafana, and its monthly cost |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | Measured throughput limits and the bottleneck found |
 
@@ -273,7 +299,8 @@ docs/                        runbook, site onboarding, ADRs, benchmarks, recover
 flink-stress-data-processor/ Flink job (Java 17, Maven)
 infra/                       Prometheus + Grafana provisioning, dashboards as code
 ml_model/stress_ml/          training, evaluation, CNN, report
-ml_model/artifacts/          served model (model.txt + metadata.json)
+ml_model/artifacts/          model baked into the API image (model.txt + metadata.json)
+models/                      models promoted from the MLflow registry (champion, challenger; not committed)
 reports/                     model report, figures, recovery test result
 notifier/                    alert notifier (Kafka -> webhook) and mock webhook
 schemas/                     Avro schema (single source of truth) and its previous versions

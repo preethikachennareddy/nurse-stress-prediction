@@ -43,6 +43,18 @@ def test_training_pipeline_exports_servable_model(tmp_path):
     spec.loader.exec_module(urr)
     block = urr.render(json.loads((rep / "results.json").read_text()), None)
     assert "LightGBM **(served)**" in block and "**Synthetic data.**" in block
+    # The run and the exported model go to MLflow, and the registered copy is the served files.
+    import pytest
+    pytest.importorskip("mlflow")
+    from stress_ml import tracking
+    uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    run_id, version = tracking.log_training_run(r, {"seed": 1, "folds": 3}, str(out), str(rep), uri)
+    import mlflow
+    logged = mlflow.MlflowClient(tracking_uri=uri).get_run(run_id).data
+    assert logged.metrics["models.lightgbm.macro_f1"] == pytest.approx(r["models"]["lightgbm"]["macro_f1"])
+    assert logged.params["folds"] == "3" and logged.tags["model_version"] == md["model_version"]
+    got = tracking.download_version(version, str(tmp_path / "dl"), uri)
+    assert open(os.path.join(got, "model.txt"), "rb").read() == (out / "model.txt").read_bytes()
 
 
 def test_cnn_learns_an_easy_signal():

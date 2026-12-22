@@ -5,3 +5,10 @@
 *.pyc
 .pytest_cache/
 ml_model/.cache/
+
+# MLflow store (python -m stress_ml.train --mlflow) and models promoted to serving
+ml_model/mlflow.db
+ml_model/mlruns/
+/models/*
+!/models/README.md
+/tests/no-model-store/

@@ -359,8 +359,17 @@ def main(argv=None) -> None:
     p.add_argument("--out", default=os.path.join(HERE, "artifacts"))
     p.add_argument("--report-dir", default=os.path.join(os.path.dirname(HERE), "reports"))
     p.add_argument("--cache-dir", default=os.path.join(HERE, ".cache"))
+    p.add_argument("--mlflow", action="store_true",
+                   help="log the run to MLflow and register the model as a new version of 'nurse-stress'")
+    p.add_argument("--mlflow-uri", help="tracking URI (default: ml_model/mlflow.db, or MLFLOW_TRACKING_URI)")
     args = p.parse_args(argv)
-    run(args)
+    results = run(args)
+    if args.mlflow or args.mlflow_uri:
+        from .tracking import default_uri, log_training_run
+        uri = args.mlflow_uri or default_uri()
+        run_id, version = log_training_run(results, vars(args), args.out, args.report_dir, uri)
+        log(f"MLflow: run {run_id}, registered nurse-stress version {version} ({uri}). Serve it with: "
+            f"python scripts/promote_model.py --alias challenger --version {version}")
     update_readme(args.report_dir)
 
 

@@ -26,6 +26,8 @@ model (prediction mix, drift).
 
 **End-to-end latency (steady state):** p50 1.5 s, p95 1.6 s, max 1.6 s over 20 windows of 30 s, replayed at 4x real time; measured from the Kafka timestamp of a window's newest event to its prediction reaching InfluxDB, after dropping the first 2 windows per nurse (startup backlog). Source: [`reports/e2e_latency.json`](reports/e2e_latency.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
 
+**Throughput (after: fastavro + librdkafka producer):** highest load measured that the pipeline kept up with: 25,600 events/s (800 virtual nurses, LOAD_MULTIPLIER 400, Flink parallelism 2), 25,600 events/s through Flink, 25.6 predictions/s, p95 latency 6.5 s at real-time replay, everything on one machine with 4 CPUs. Source: [`reports/benchmark.json`](reports/benchmark.json) (local run, 2026-12-22); bottleneck analysis in [`docs/benchmarks.md`](docs/benchmarks.md).
+
 **Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #8 27.1 s after the kill. 42 windows / 39,183 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected. Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
 <!-- RESULTS:END -->
 
@@ -109,6 +111,7 @@ Useful knobs (set before `docker compose up`):
 |---|---|---|
 | `REPLAY_SPEED` | `1.0` | Replay faster than real time (event-time spacing is preserved) |
 | `LOAD_MULTIPLIER` | `1` | Fan out to N virtual nurses to load-test throughput |
+| `PARALLELISM`, `TASK_SLOTS`, `STRESS_TOPIC_PARTITIONS` | `2` | Flink parallelism, slots per TaskManager, and input partitions (partitions cap source parallelism) |
 | `MALFORMED_RATE` | `0.001` | Share of deliberately broken messages (dead-letter demo) |
 | `LATE_RATE` | `0.0005` | Share of events held back 60 s (late-data demo) |
 | `CHECKPOINT_INTERVAL_MS` | `10000` | Flink checkpoint interval |
@@ -170,6 +173,7 @@ run into `reports/` and run the same script.
 | Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity and alert-rule parity with Python**, alert operator (out-of-order scores, re-fires, no-data timer, checkpoint/restore) | `cd flink-stress-data-processor && mvn verify` |
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
 | End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert reaches the webhook through a simulated webhook outage | `python scripts/integration_test.py` |
+| Load test (on demand) | Clean stack per config, LOAD_MULTIPLIER × parallelism matrix; throughput per hop, lag, busy time, CPU per container; writes `reports/benchmark.json` and [`docs/benchmarks.md`](docs/benchmarks.md) | `python scripts/benchmark.py`, or the *Benchmark* workflow (`workflow_dispatch`) |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
 | Docs | The README results block matches `reports/results.json` and `reports/checkpoint_recovery.json` | `python scripts/update_readme_results.py --check` |
 
@@ -217,7 +221,7 @@ ml_model/artifacts/          served model (model.txt + metadata.json)
 reports/                     model report, figures, recovery test result
 notifier/                    alert notifier (Kafka -> webhook) and mock webhook
 schemas/                     Avro schema (single source of truth)
-scripts/                     end-to-end and recovery tests, README results generator
+scripts/                     end-to-end, recovery and load tests, README results generator
 tests/                       Python tests and the shared feature-parity fixture
 dask-fallback/               optional Dask batch processor
 streamlit_dashboard.py       standalone demo (simulated data)

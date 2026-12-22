@@ -32,7 +32,7 @@ model (prediction mix, drift).
 
 **Runbook drills (passed):** prediction API stopped for 30 s: the job kept running (0 exceptions), 10 windows went to the DLQ as `prediction_failed`, and scoring resumed 12.0 s after the API was back; Kafka broker restarted: predictions resumed 9.0 s later with no manual step (same job). Source: [`reports/runbook_drills.json`](reports/runbook_drills.json) ([CI run 51005324174](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51005324174), commit `8466c05`).
 
-**Model lifecycle (passed):** a registry version promoted to challenger was shadow-scoring 0.6 s later (10 windows compared, agreement 100% between two synthetic placeholders); a model with another window size was refused while the old one kept serving; promoted to champion it was answering in 3.6 s and rolled back in 2.1 s, with no API or Flink restart. Source: [`reports/model_lifecycle.json`](reports/model_lifecycle.json) (local run, 2026-12-22).
+**Model lifecycle (passed):** a registry version promoted to challenger was shadow-scoring 4.0 s later (10 windows compared, agreement 100% between two synthetic placeholders); a model with another window size was refused while the old one kept serving; promoted to champion it was answering in 2.0 s and rolled back in 1.0 s, with no API or Flink restart. Source: [`reports/model_lifecycle.json`](reports/model_lifecycle.json) ([CI run 51008663074](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51008663074), commit `deb2ee2`).
 <!-- RESULTS:END -->
 
 ## Highlights

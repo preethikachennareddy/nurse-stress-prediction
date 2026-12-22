@@ -7,6 +7,8 @@ Stress prediction service.
     GET  /sites                    sites: configured in config/sites.json and/or seen in InfluxDB
     GET  /sites/{site}/nurses      nurses with predictions at one site
     GET  /sites/{site}/nurses/{id}/stress   latest stress scores for one nurse at one site
+    POST /v1/explain               top SHAP contributions for one window of features, as sentences
+    GET  /sites/{site}/nurses/{id}/explain   the same for a stored window (latest, or ?window_start_ms=)
     GET  /v1/model                 champion model version, window size, CV metrics
     GET  /v1/models                champion + challenger, live shadow comparison, reload events
     POST /v1/models/reload         check MODEL_STORE for new models now (also done every MODEL_RELOAD_S)
@@ -27,6 +29,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, ge
 from pydantic import BaseModel, Field
 
 from .drift import DriftMonitor
+from .explain import explain
 from .influx import NURSE_ID_RE, SITE_ID_RE, InfluxClient
 from .sites import load_sites
 from .model import STRESS_LABELS, FeatureError, StressModel
@@ -55,6 +58,7 @@ BY_ROLE = Counter("stress_predictions_by_role_total", "Predicted class per model
 SHADOW = Counter("stress_shadow_predictions_total", "Windows also scored by the challenger", ["agree"])
 SHADOW_DIFF = Histogram("stress_shadow_p_high_abs_diff", "|P(high) champion - P(high) challenger|",
                         buckets=(0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0))
+EXPLANATIONS = Counter("stress_explanations_total", "Explanations served", ["kind"])
 SHADOW_ERRORS = Counter("stress_shadow_errors_total", "Challenger failed to score a window")
 
 
@@ -292,6 +296,72 @@ def site_nurse_stress(request: Request,
                       nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
                       limit: int = Query(10, ge=1, le=500)):
     return _nurse_stress(request, nurse_id, limit, site)
+
+
+LABEL_TO_CLASS = {v: k for k, v in STRESS_LABELS.items()}
+TARGET = Query(None, pattern="^(" + "|".join(STRESS_LABELS.values()) + ")$",
+               description="class to explain (default: the predicted class)")
+
+
+def _explain(m: StressModel, features: Dict[str, float], top: int, target: Optional[str]) -> dict:
+    try:
+        return explain(m, features, top, LABEL_TO_CLASS[target] if target else None)
+    except FeatureError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/v1/explain")
+def explain_window(req: PredictRequest, request: Request, top: int = Query(3, ge=1, le=16),
+                   target: Optional[str] = TARGET):
+    m: StressModel = request.app.state.store.champion.model
+    if req.window_seconds != m.window_seconds:
+        raise HTTPException(422, f"model expects {m.window_seconds}s windows, got {req.window_seconds}s")
+    EXPLANATIONS.labels("features").inc()
+    return {"nurse_id": req.nurse_id, **_explain(m, req.features, top, target)}
+
+
+def _explain_stored(request: Request, nurse_id: str, site: Optional[str], window_start_ms: Optional[int],
+                    top: int, target: Optional[str]) -> dict:
+    influx = request.app.state.influx
+    try:
+        rows = (influx.window_for_nurse(nurse_id, window_start_ms, site) if window_start_ms is not None
+                else influx.latest_for_nurse(nurse_id, 1, site))
+    except Exception as exc:
+        raise HTTPException(503, f"InfluxDB unavailable: {exc}") from exc
+    if not rows:
+        raise HTTPException(404, f"no prediction for nurse {nurse_id}"
+                                 + (f" at site {site}" if site else "")
+                                 + (f" for window {window_start_ms}" if window_start_ms is not None else ""))
+    row = rows[0]
+    m: StressModel = request.app.state.store.champion.model
+    features = {n: row.get(n) for n in m.feature_names}
+    missing = [n for n, v in features.items() if v is None]
+    if missing:
+        raise HTTPException(409, f"stored window has no value for {missing}; it cannot be explained")
+    EXPLANATIONS.labels("stored").inc()
+    stored_version = row.get("model_version")
+    level = int(row["stress_level"])
+    return {
+        "nurse_id": nurse_id, "site": site or row.get("site"), "window_start_ms": int(row["time"]),
+        "stored_prediction": {"stress_label": STRESS_LABELS.get(level, "unknown"), "model_version": stored_version},
+        "explained_with_the_model_that_scored_it": stored_version == m.version,
+        **_explain(m, features, top, target),
+    }
+
+
+@app.get("/nurses/{nurse_id}/explain")
+def nurse_explain(request: Request, nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
+                  window_start_ms: Optional[int] = Query(None, ge=0), top: int = Query(3, ge=1, le=16),
+                  target: Optional[str] = TARGET):
+    return _explain_stored(request, nurse_id, None, window_start_ms, top, target)
+
+
+@app.get("/sites/{site}/nurses/{nurse_id}/explain")
+def site_nurse_explain(request: Request, site: str = Path(..., pattern=SITE_ID_RE.pattern),
+                       nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
+                       window_start_ms: Optional[int] = Query(None, ge=0), top: int = Query(3, ge=1, le=16),
+                       target: Optional[str] = TARGET):
+    return _explain_stored(request, nurse_id, site, window_start_ms, top, target)
 
 
 @app.get("/metrics")

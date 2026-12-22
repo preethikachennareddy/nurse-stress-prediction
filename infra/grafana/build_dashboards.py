@@ -73,8 +73,8 @@ def ts(title, targets, x, y, w=12, h=8, unit="short", ds=PROM, step=False, min_=
                         "tooltip": {"mode": "multi", "sort": "desc"}}}
 
 
-def dashboard(uid, title, panels, templating=None, refresh="10s", time_from="now-30m"):
-    return {"uid": uid, "title": title, "tags": ["nurse-stress"], "timezone": "browser",
+def dashboard(uid, title, panels, templating=None, refresh="10s", time_from="now-30m", links=None):
+    return {"uid": uid, "title": title, "tags": ["nurse-stress"], "timezone": "browser", "links": links or [],
             "schemaVersion": 39, "version": 1, "editable": True, "refresh": refresh,
             "time": {"from": time_from, "to": "now"}, "panels": panels,
             "templating": {"list": templating or []}, "annotations": {"list": []}}
@@ -237,7 +237,11 @@ def nurse_stress():
              description="0 while posts to the webhook fail; alerts then wait in Kafka (stress-alerts) and are "
                          "retried, not dropped."),
     ]
-    return dashboard("nurse-stress", "Nurse stress", alerts + p, templating=[site_var, nurse_var], time_from="now-1h")
+    why = {"title": "Why this score? (latest window, API)", "type": "link", "icon": "info", "targetBlank": True,
+           "tooltip": "Top 3 SHAP contributions of the latest window, as sentences (GET /sites/{site}/nurses/{id}/explain)",
+           "url": "http://localhost:8000/sites/${site}/nurses/${nurse}/explain"}
+    return dashboard("nurse-stress", "Nurse stress", alerts + p, templating=[site_var, nurse_var], time_from="now-1h",
+                     links=[why])
 
 
 if __name__ == "__main__":

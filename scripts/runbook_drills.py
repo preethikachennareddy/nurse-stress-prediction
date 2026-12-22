@@ -27,7 +27,7 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, FLINK, KAFKA, compose, fail, get_json, influx, log, run_source,  # noqa: E402
+from common import (API, FLINK, KAFKA, compose, dlq_since, fail, get_json, influx, log, run_source,  # noqa: E402
                     running_job, wait_for)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,20 +43,6 @@ def written_since(t_ms):
     """Predictions written to InfluxDB for windows that started after t_ms (event time)."""
     rows = influx(f'SELECT count("stress_level") FROM stress_predictions WHERE time > {int(t_ms)}ms')
     return int(rows[0]["count"]) if rows else 0
-
-
-def dlq_since(wall_ms, reason):
-    from kafka import KafkaConsumer
-    c = KafkaConsumer("stress-dlq", bootstrap_servers=KAFKA, auto_offset_reset="earliest",
-                      enable_auto_commit=False, consumer_timeout_ms=5000)
-    found = []
-    for msg in c:
-        if msg.timestamp >= wall_ms:
-            d = json.loads(msg.value)
-            if d.get("reason") == reason:
-                found.append(d)
-    c.close()
-    return found
 
 
 def restarts(jid):

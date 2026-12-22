@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-17T17:35:12+00:00",
+  "checked_at": "2026-12-22T07:32:50+00:00",
   "measure": "Kafka timestamp of a window's newest event -> prediction at the InfluxDB sink",
   "window_seconds": 30,
   "replay_speed": 4.0,
@@ -9,15 +9,12 @@
     "6D": 10,
     "BG": 10
   },
-  "p50_ms": 1454.0,
-  "p95_ms": 1552.0,
-  "max_ms": 1553.0,
-  "flink_histogram_p95_ms": 5249.0,
+  "p50_ms": 1452.0,
+  "p95_ms": 1540.0,
+  "max_ms": 1541.0,
+  "flink_histogram_p95_ms": 11029.0,
   "flink_histogram_note": "includes warm-up windows and sink batching (<= 1 s)",
   "source": {
-    "kind": "github-actions",
-    "run_id": 50114693894,
-    "commit": "1b8c797da79a43bef33651e275104ecc2c23cca0",
-    "run_url": "https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894"
+    "kind": "local"
   }
 }

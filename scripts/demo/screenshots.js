@@ -8,7 +8,7 @@ const path = require('path');
   const [url, outDir, seconds, intervalMs] = process.argv.slice(2);
   fs.mkdirSync(outDir, { recursive: true });
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
   await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 });
   await page.waitForTimeout(4000);
   const end = Date.now() + Number(seconds) * 1000;

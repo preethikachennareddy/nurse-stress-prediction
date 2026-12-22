@@ -25,11 +25,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 URL = ("http://localhost:3000/d/pipeline-health/pipeline-health?orgId=1&kiosk&refresh=5s&from=now-5m&to=now")
-RECORD_S = int(os.environ.get("RECORD_S", "75"))
+RECORD_S = int(os.environ.get("RECORD_S", "90"))
 KILL_AT_S = int(os.environ.get("KILL_AT_S", "10"))
 DOWN_S = int(os.environ.get("DOWN_S", "15"))
-FRAME_MS = int(os.environ.get("FRAME_MS", "2500"))
-SPEEDUP = float(os.environ.get("SPEEDUP", "2.5"))
+FRAME_MS = int(os.environ.get("FRAME_MS", "2000"))
+SPEEDUP = float(os.environ.get("SPEEDUP", "3"))
 OUT = os.path.join(ROOT, "assets", "demo-taskmanager-kill.gif")
 
 
@@ -52,7 +52,8 @@ def caption(t_ms, events):
     since = (t_ms - events["kill"]) / 1000
     if "start" not in events or t_ms < events["start"]:
         return f"TaskManager SIGKILLed: +{since:.0f} s (processing stopped)"
-    return f"TaskManager back: +{since:.0f} s since kill (restoring from checkpoint, then catching up)"
+    down = (events["start"] - events["kill"]) / 1000
+    return f"+{since:.0f} s since the kill; TaskManager started again at +{down:.0f} s, job restores from checkpoint"
 
 
 def main():

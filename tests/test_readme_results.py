@@ -70,7 +70,8 @@ def test_throughput_line_names_the_highest_load_that_kept_up():
 
 
 def test_renders_every_number_from_the_sources():
-    block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False), benchmark=BENCHMARK)
+    block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False), benchmark=BENCHMARK,
+                       drills=DRILLS)
     assert block.startswith(urr.START) and block.endswith(urr.END)
     assert "| Random row split (the original setup, leaks near-duplicate rows) | 0.912 |" in block
     assert "| Held-out nurses | 0.401 |" in block
@@ -90,7 +91,7 @@ def test_renders_every_number_from_the_sources():
 
 def test_missing_sources_give_a_todo_not_numbers():
     block = urr.render(None, None, None)
-    assert block.count("TODO") == 5
+    assert block.count("TODO") == 6
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 
@@ -169,3 +170,28 @@ def test_calibration_and_alert_lines_come_from_results():
             and "61% of high-stress episodes caught" in block and "72% of alerts" in block and "90 s" in block)
     r["alerts"]["nested_held_out"]["episode_recall"] = None
     assert "n/a of high-stress episodes" in urr.render(r, None, None)
+
+
+DRILLS = {"checked_at": "2026-12-22T07:21:10+00:00", "source": {"kind": "local"}, "drills": [
+    {"drill": "api-down", "down_seconds": 30, "job_stayed_running": True, "job_exceptions_during_drill": 0,
+     "windows_to_dlq_as_prediction_failed": 8, "seconds_from_api_start_to_new_prediction": 6.0, "passed": True},
+    {"drill": "kafka-restart", "same_job": True, "job_exceptions_total": 0,
+     "seconds_from_restart_to_new_prediction": 12.0, "passed": True},
+]}
+
+
+def test_drill_line_comes_from_the_drill_report():
+    block = urr.render(None, None, drills=DRILLS)
+    assert "**Runbook drills (passed):** prediction API stopped for 30 s" in block
+    assert "8 windows went to the DLQ as `prediction_failed`" in block and "resumed 6.0 s after" in block
+    assert "Kafka broker restarted: predictions resumed 12.0 s later with no manual step (same job)" in block
+    assert "local run, 2026-12-22" in block
+    failed = copy.deepcopy(DRILLS)
+    failed["drills"][1]["passed"] = False
+    assert "**Runbook drills (**FAILED**):**" in urr.render(None, None, drills=failed)
+
+
+def test_recovery_line_names_windows_dead_lettered_by_a_drill():
+    block = urr.render(None, {**RECOVERY, "dead_lettered_windows": 8})
+    assert "(8 more windows were dead-lettered by an earlier drill and are accounted for)" in block
+    assert "dead-lettered" not in urr.render(None, RECOVERY)

@@ -61,6 +61,32 @@ def prom(expr):
     return sum(float(r["value"][1]) for r in res) if res else None
 
 
+def dlq_since(wall_ms, reason):
+    """Dead letters with this reason written at or after wall_ms. Reads up to the end offsets
+    taken when called: the DLQ keeps receiving records (injected malformed events), so
+    reading until the topic goes quiet would never return."""
+    from kafka import KafkaConsumer, TopicPartition
+    c = KafkaConsumer(bootstrap_servers=KAFKA, enable_auto_commit=False)
+    parts = [TopicPartition("stress-dlq", p) for p in sorted(c.partitions_for_topic("stress-dlq") or [])]
+    c.assign(parts)
+    start = c.offsets_for_times({tp: int(wall_ms) for tp in parts})
+    end = c.end_offsets(parts)
+    found = []
+    for tp in parts:
+        if start.get(tp) is None:
+            continue
+        c.seek(tp, start[tp].offset)
+        while c.position(tp) < end[tp]:
+            for msg in c.poll(timeout_ms=1000, max_records=500).get(tp, []):
+                if msg.offset >= end[tp]:
+                    break
+                d = json.loads(msg.value)
+                if d.get("reason") == reason:
+                    found.append(d)
+    c.close()
+    return found
+
+
 def wait_for(what, fn, timeout_s, every_s=3):
     deadline = time.time() + timeout_s
     last_err = None

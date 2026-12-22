@@ -1,0 +1,26 @@
+{
+  "checked_at": "2026-12-22T07:33:43+00:00",
+  "source": {
+    "kind": "local"
+  },
+  "drills": [
+    {
+      "drill": "api-down",
+      "down_seconds": 30,
+      "job_stayed_running": true,
+      "job_exceptions_during_drill": 0,
+      "windows_to_dlq_as_prediction_failed": 10,
+      "example_dlq_detail": "java.util.concurrent.CompletionException: java.net.http.HttpConnectTimeoutException: HTTP connect timed out (attempt 3)",
+      "seconds_from_api_start_to_new_prediction": 12.0,
+      "passed": true
+    },
+    {
+      "drill": "kafka-restart",
+      "same_job": true,
+      "job_exceptions_total": 0,
+      "example_exception": null,
+      "seconds_from_restart_to_new_prediction": 9.0,
+      "passed": true
+    }
+  ]
+}

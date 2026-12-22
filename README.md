@@ -24,11 +24,13 @@ model (prediction mix, drift).
 
 **Personalised baselines (experiment):** TODO: no `reports/baseline_experiment.json` yet. It needs the labelled dataset: `cd ml_model && python -m stress_ml.baseline --data /path/to/merged_data.csv`.
 
-**End-to-end latency (steady state):** p50 1.5 s, p95 1.6 s, max 1.6 s over 20 windows of 30 s, replayed at 4x real time; measured from the Kafka timestamp of a window's newest event to its prediction reaching InfluxDB, after dropping the first 2 windows per nurse (startup backlog). Source: [`reports/e2e_latency.json`](reports/e2e_latency.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
+**End-to-end latency (steady state):** p50 1.5 s, p95 1.5 s, max 1.5 s over 20 windows of 30 s, replayed at 4x real time; measured from the Kafka timestamp of a window's newest event to its prediction reaching InfluxDB, after dropping the first 2 windows per nurse (startup backlog). Source: [`reports/e2e_latency.json`](reports/e2e_latency.json) (local run, 2026-12-22).
 
 **Throughput (after: fastavro + librdkafka producer):** highest load measured that the pipeline kept up with: 25,600 events/s (800 virtual nurses, LOAD_MULTIPLIER 400, Flink parallelism 2), 25,600 events/s through Flink, 25.6 predictions/s, p95 latency 6.5 s at real-time replay, everything on one machine with 4 CPUs. Source: [`reports/benchmark.json`](reports/benchmark.json) (local run, 2026-12-22); bottleneck analysis in [`docs/benchmarks.md`](docs/benchmarks.md).
 
-**Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #8 27.1 s after the kill. 42 windows / 39,183 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected. Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) ([CI run 50114693894](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/50114693894), commit `1b8c797`).
+**Recovery test (passed):** TaskManager SIGKILLed mid-stream and kept down 20 s; the job restored from checkpoint #13 30.3 s after the kill. 58 windows / 53,879 events checked against ground truth rebuilt from Kafka: 0 missing, 0 mismatched, 0 unexpected (10 more windows were dead-lettered by an earlier drill and are accounted for). Source: [`reports/checkpoint_recovery.json`](reports/checkpoint_recovery.json) (local run, 2026-12-22).
+
+**Runbook drills (passed):** prediction API stopped for 30 s: the job kept running (0 exceptions), 10 windows went to the DLQ as `prediction_failed`, and scoring resumed 12.0 s after the API was back; Kafka broker restarted: predictions resumed 9.0 s later with no manual step (same job). Source: [`reports/runbook_drills.json`](reports/runbook_drills.json) (local run, 2026-12-22).
 <!-- RESULTS:END -->
 
 ## Highlights
@@ -135,7 +137,7 @@ For showing the system to someone, after the stack has run for about 3 minutes:
 ![Grafana during a TaskManager kill](assets/demo-taskmanager-kill.gif)
 
 *Pipeline health* while the TaskManager is SIGKILLed and restarted (recorded with
-`python scripts/demo/record_gif.py`; 75 s of wall time at 2.5× speed).
+`python scripts/demo/record_gif.py`; 90 s of wall time at 3× speed).
 
 Useful knobs (set before `docker compose up`):
 

@@ -130,6 +130,22 @@ def check_sites(expected):
     log(f"sites OK: {', '.join(f'{s} -> {n}' for s, n in expected.items())}; Grafana has a site variable")
 
 
+def check_explain(site, nurse):
+    """The latest stored window of a nurse can be explained: 3 reasons whose contributions,
+    with all the others, add up to the model's raw score."""
+    e = get_json(f"{API}/sites/{site}/nurses/{nurse}/explain")
+    full = get_json(f"{API}/sites/{site}/nurses/{nurse}/explain?top=16&window_start_ms={e['window_start_ms']}")
+    if len(e["reasons"]) != 3 or not all(r["text"] for r in e["reasons"]):
+        fail(f"explain returned {e}")
+    total = full["base_value"] + sum(r["contribution"] for r in full["reasons"])
+    if abs(total - full["raw_score"]) > 1e-2:
+        fail(f"SHAP contributions add up to {total}, raw score is {full['raw_score']}")
+    if not e["explained_with_the_model_that_scored_it"]:
+        fail("stored window was scored by another model than the one serving")
+    log(f"explain OK: {site}/{nurse} window {e['window_start_ms']} ({e['stored_prediction']['stress_label']}): "
+        f"{e['reasons'][0]['text']}")
+
+
 def check_alerts():
     """An alert for every site travelled Flink -> stress-alerts -> notifier -> webhook, each with
     its own site's rule from the sites file."""
@@ -219,6 +235,7 @@ def main():
     log(f"stress-topic offsets per partition: {parts}")
     measure_latency(model["window_seconds"])
     check_sites({"ward-a": "6D", "ward-b": "BG"})
+    check_explain("ward-a", "6D")
     check_alerts()
 
     dash = get_json(f"{GRAFANA}/api/search?query=", auth="admin:admin")

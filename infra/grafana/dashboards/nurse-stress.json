@@ -5,6 +5,16 @@
     "nurse-stress"
   ],
   "timezone": "browser",
+  "links": [
+    {
+      "title": "Why this score? (latest window, API)",
+      "type": "link",
+      "icon": "info",
+      "targetBlank": true,
+      "tooltip": "Top 3 SHAP contributions of the latest window, as sentences (GET /sites/{site}/nurses/{id}/explain)",
+      "url": "http://localhost:8000/sites/${site}/nurses/${nurse}/explain"
+    }
+  ],
   "schemaVersion": 39,
   "version": 1,
   "editable": true,

@@ -52,6 +52,14 @@ class InfluxClient:
             f"ORDER BY time DESC LIMIT {int(limit)}"
         )
 
+    def window_for_nurse(self, nurse_id: str, window_start_ms: int, site: Optional[str] = None) -> List[Dict[str, Any]]:
+        if not NURSE_ID_RE.match(nurse_id):
+            raise ValueError("invalid nurse id")
+        return self.query(
+            f"SELECT * FROM {MEASUREMENT} WHERE \"id\" = '{nurse_id}'{self._site_clause(site)} "
+            f"AND time = {int(window_start_ms)}ms"
+        )
+
     def nurse_ids(self, site: Optional[str] = None) -> List[str]:
         where = "" if site is None else " WHERE" + self._site_clause(site)[4:]
         rows = self.query(f'SHOW TAG VALUES FROM {MEASUREMENT} WITH KEY = "id"{where}')

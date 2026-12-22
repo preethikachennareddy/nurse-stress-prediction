@@ -100,7 +100,7 @@ docker compose up --build -d
 | Open | For |
 |---|---|
 | http://localhost:3000 | Grafana, with **Pipeline health** and **Nurse stress** dashboards pre-loaded |
-| http://localhost:8000/docs | API (try `GET /sites`, `GET /sites/ward-a/nurses/6D/stress`) |
+| http://localhost:8000/docs | API (try `GET /sites`, `GET /sites/ward-a/nurses/6D/stress`, `GET /sites/ward-a/nurses/6D/explain`) |
 | http://localhost:8081 | Flink UI: job graph, watermarks, checkpoints |
 | http://localhost:8080 | Kafka UI: `stress-topic`, `stress-dlq`, `stress-late-events` |
 | http://localhost:9090 | Prometheus |
@@ -203,6 +203,35 @@ python scripts/update_readme_results.py
 To refresh the latency and recovery results, download the `e2e-reports` artifact of a green CI
 run into `reports/` and run the same script.
 
+### Why this score? (`/explain`)
+
+Every stored window can be explained after the fact: InfluxDB keeps all 16 features with
+each prediction, and the API runs exact TreeSHAP (LightGBM `pred_contrib`) on them. It
+returns the 3 largest contributions as sentences, with where each value falls among the
+training windows (from the drift reference in `metadata.json`). Grafana's *Nurse stress*
+dashboard links to it for the selected nurse.
+
+```bash
+curl -s "localhost:8000/sites/ward-a/nurses/6D/explain?target=high_stress"     # latest window
+curl -s "localhost:8000/sites/ward-a/nurses/6D/explain?window_start_ms=...&top=5"
+curl -s -X POST localhost:8000/v1/explain -H 'content-type: application/json' -d @window.json
+```
+
+Example from a local run (2026-12-22, **placeholder model on synthetic training data**, so
+the percentiles are against synthetic windows), explaining why the high-stress score was low:
+
+```text
+Average skin conductance (EDA) was 0.52 µS (lower than 90% of training windows); this pushed the score away from high stress.
+Average skin temperature was 33.1 °C (higher than 90% of training windows); this pushed the score away from high stress.
+Average heart rate was 81 bpm (between the 20th and 30th percentile of training windows); this pushed the score away from high stress.
+```
+
+Contributions are on the raw score of the explained class (before softmax and calibration),
+where base value + contributions = raw score exactly. The integration test checks that sum
+on the live stack. The response says whether the window was scored by the model that
+explains it (after a promotion it may not be). It explains what the model reacted to, not a
+clinical finding.
+
 ### Model lifecycle (MLflow registry, hot reload, champion / challenger)
 
 Training with `--mlflow` logs the run (parameters, every held-out-nurse metric, the report)
@@ -233,7 +262,7 @@ sequence against the live stack (`scripts/model_lifecycle_test.py`).
 | Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test, personalised baselines (no look-ahead, warm-up, decision rule), calibration (and that the API applies exactly what training exported), alert rule and its evaluation, notifier retries and de-duplication | `pytest tests` |
 | Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity and alert-rule parity with Python**, alert operator (out-of-order scores, re-fires, no-data timer, checkpoint/restore) | `cd flink-stress-data-processor && mvn verify` |
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
-| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert from each site reaches the webhook with that site's rule, through a simulated webhook outage; the `site` tag from producer to API and Grafana | `python scripts/integration_test.py` |
+| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert from each site reaches the webhook with that site's rule, through a simulated webhook outage; the `site` tag from producer to API and Grafana; the latest stored window explained, with SHAP contributions that add up to the raw score | `python scripts/integration_test.py` |
 | Model lifecycle | Registry versions promoted to challenger and champion and rolled back with no restart; shadow comparison in the API and Prometheus; a model that breaks the window contract is refused | `python scripts/model_lifecycle_test.py` |
 | Runbook drills | Prediction API stopped mid-stream (job keeps running, windows go to the DLQ, scoring resumes by itself); Kafka broker restarted (job recovers without a hand on it) | `python scripts/runbook_drills.py` |
 | Load test (on demand) | Clean stack per config, LOAD_MULTIPLIER × parallelism matrix; throughput per hop, lag, busy time, CPU per container; writes `reports/benchmark.json` and [`docs/benchmarks.md`](docs/benchmarks.md) | `python scripts/benchmark.py`, or the *Benchmark* workflow (`workflow_dispatch`) |

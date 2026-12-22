@@ -40,7 +40,7 @@ Unit-test line coverage: Python 79.6% of 3,289 lines; Java 77.3% of 973 lines (6
 
 **Schema evolution (passed):** the registry holds versions [1, 2, 3] of `stress-topic-value` under BACKWARD and refused a change that adds a required field; two producers on different versions ran at once and Flink decoded both (11,879 from v2, 11,892 from v3 events); `battery_min` reached InfluxDB only for the nurse whose producer writes v3 (6D (v2): 0 windows; BG (v3): 12 windows); an unknown schema id and a truncated framed record went to the DLQ with no job restart. `battery_level` is simulated. Source: [`reports/schema_evolution.json`](reports/schema_evolution.json) ([CI run 51013681687](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51013681687), commit `2ad4d3e`).
 
-**Backfill (passed):** a window Flink had scored with 40 events got 20 more after the allowed lateness; the backfill rebuilt it from Kafka with all 60 (one point, not two), and filled the 8 of 8 windows the API-down drill had dead-lettered. First run: 9 windows written in 4.4 s; second run: 0 written (idempotent). Source: [`reports/backfill.json`](reports/backfill.json) (local run, 2026-12-22).
+**Backfill (passed):** a window Flink had scored with 40 events got 20 more after the allowed lateness; the backfill rebuilt it from Kafka with all 60 (one point, not two), and filled the 10 of 10 windows the API-down drill had dead-lettered. First run: 11 windows written in 4.4 s; second run: 0 written (idempotent). Source: [`reports/backfill.json`](reports/backfill.json) ([CI run 51023591311](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51023591311), commit `6c4b85d`).
 <!-- RESULTS:END -->
 
 ## Highlights

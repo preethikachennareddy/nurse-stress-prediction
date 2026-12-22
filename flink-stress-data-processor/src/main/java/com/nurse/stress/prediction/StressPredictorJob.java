@@ -75,7 +75,7 @@ public class StressPredictorJob {
                 .setTopics(cfg.sourceTopic)
                 .setGroupId(cfg.groupId)
                 .setStartingOffsets(OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST))
-                .setDeserializer(new SensorRecordDeserializer())
+                .setDeserializer(new SensorRecordDeserializer(cfg.schemaRegistryUrl))
                 .setProperty("commit.offsets.on.checkpoint", "true")
                 .build();
 

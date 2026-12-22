@@ -38,6 +38,7 @@ public class WindowFeaturesFunction
         w.nEvents = acc.count;
         w.values = Features.compute(acc);
         w.maxKafkaTimestampMs = acc.maxKafkaTimestampMs;
+        w.batteryMin = Double.isInfinite(acc.batteryMin) ? Double.NaN : acc.batteryMin;
         w.firedAtMs = System.currentTimeMillis();
         if (windowsFired != null) {
             windowsFired.inc();

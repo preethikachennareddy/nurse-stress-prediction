@@ -2,14 +2,12 @@
 Dask-based fallback processor for stress prediction.
 Processes larger batches with lower frequency when Flink/Spark is overloaded.
 """
+import os
 import time
 import logging
 import yaml
 import json
 import requests
-import avro.schema
-import avro.io
-from io import BytesIO
 from kafka import KafkaConsumer
 from influxdb import InfluxDBClient
 import pandas as pd
@@ -19,6 +17,7 @@ from typing import List, Dict, Optional
 import numpy as np
 
 from stress_ml.features import FEATURE_NAMES, windowed_features
+from schema_registry import SensorDecoder
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,9 +42,9 @@ class DaskStressProcessor:
             value_deserializer=lambda m: m  # Raw bytes, will decode Avro manually
         )
         
-        # Load Avro schema
-        schema_path = "/schemas/sensor_event.avsc"
-        self.avro_schema = avro.schema.parse(open(schema_path, "r").read())
+        # Same decoding as the Flink job: Confluent-framed (writer schema from the registry) or
+        # plain Avro with the current or an older schema (schema_registry.SensorDecoder).
+        self.decoder = SensorDecoder(os.getenv("SCHEMA_REGISTRY_URL", ""), "/schemas")
         
         # Initialize InfluxDB client
         influx_url = self.config['influxdb']['url']
@@ -110,10 +109,10 @@ class DaskStressProcessor:
     
     def decode_avro(self, raw_bytes: bytes) -> Dict:
         """Decode Avro message."""
-        bytes_reader = BytesIO(raw_bytes)
-        decoder = avro.io.BinaryDecoder(bytes_reader)
-        reader = avro.io.DatumReader(self.avro_schema)
-        return reader.read(decoder)
+        rec = self.decoder.decode(raw_bytes)
+        if rec is None:
+            raise ValueError("not decodable with any known schema")
+        return rec
     
     def collect_batch(self) -> List[Dict]:
         """Collect a batch of messages from Kafka."""

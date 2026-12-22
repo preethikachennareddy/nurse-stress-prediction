@@ -7,7 +7,8 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
  * so it can be inspected and replayed instead of crashing the job.
  *
  * reason: corrupt_avro | missing_field | out_of_range | bad_timestamp |
- *         invalid_id | invalid_site | late_event | prediction_failed
+ *         invalid_id | invalid_site | late_event | prediction_failed | unknown_schema |
+ *         schema_registry_unavailable
  */
 public class DeadLetter {
     public String reason;

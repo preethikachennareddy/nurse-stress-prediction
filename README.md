@@ -33,6 +33,8 @@ model (prediction mix, drift).
 **Runbook drills (passed):** prediction API stopped for 30 s: the job kept running (0 exceptions), 10 windows went to the DLQ as `prediction_failed`, and scoring resumed 12.0 s after the API was back; Kafka broker restarted: predictions resumed 9.0 s later with no manual step (same job). Source: [`reports/runbook_drills.json`](reports/runbook_drills.json) ([CI run 51005324174](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51005324174), commit `8466c05`).
 
 **Model lifecycle (passed):** a registry version promoted to challenger was shadow-scoring 4.0 s later (10 windows compared, agreement 100% between two synthetic placeholders); a model with another window size was refused while the old one kept serving; promoted to champion it was answering in 2.0 s and rolled back in 1.0 s, with no API or Flink restart. Source: [`reports/model_lifecycle.json`](reports/model_lifecycle.json) ([CI run 51008663074](https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51008663074), commit `deb2ee2`).
+
+**Schema evolution (passed):** the registry holds versions [1, 2, 3] of `stress-topic-value` under BACKWARD and refused a change that adds a required field; two producers on different versions ran at once and Flink decoded both (7,737 from v2, 7,739 from v3 events); `battery_min` reached InfluxDB only for the nurse whose producer writes v3 (6D (v2): 0 windows; BG (v3): 8 windows); an unknown schema id and a truncated framed record went to the DLQ with no job restart. `battery_level` is simulated. Source: [`reports/schema_evolution.json`](reports/schema_evolution.json) (local run, 2026-12-22).
 <!-- RESULTS:END -->
 
 ## Highlights
@@ -58,7 +60,9 @@ model (prediction mix, drift).
 
 ```mermaid
 flowchart LR
-  P[Replay producer<br/>32 Hz, real-time] -->|Avro| K[(Kafka<br/>stress-topic)]
+  P[Replay producer<br/>32 Hz, real-time] -->|Avro + schema id| K[(Kafka<br/>stress-topic)]
+  P -.->|look up id| SR[Schema Registry<br/>BACKWARD]
+  SR -.->|writer schema by id| V
   K --> F
   subgraph F[Flink job]
     direction LR
@@ -79,7 +83,7 @@ flowchart LR
 | Component | What it does |
 |---|---|
 | `data/producer.py` | Replays recorded E4 data at real-time speed, keeping the original 32 Hz spacing. Can inject malformed and late events, and fan out to N virtual nurses for load tests. |
-| `schemas/sensor_event.avsc` | The one Avro schema, used by the producer, the Flink job and the Dask fallback. |
+| `schemas/sensor_event.avsc` | The one Avro schema (v3), used by the producer, the Flink job and the Dask fallback. Every version is registered in the Schema Registry under `stress-topic-value` with BACKWARD compatibility; older versions are in `schemas/history/`. |
 | `flink-stress-data-processor/` | Flink 1.19 job: never-throwing Avro deserializer + validation, bounded-out-of-orderness watermarks, tumbling event-time windows with allowed lateness, async I/O to the model API with retries, batched InfluxDB sink, Kafka dead-letter sink, per-nurse alert operator (keyed state + event-time timers), custom metrics. |
 | `notifier/` | Consumes `stress-alerts`, posts each alert to a webhook (Slack-compatible JSON) with retries that never skip an alert, de-duplicates, exports Prometheus metrics. Includes the mock webhook used locally and in CI. |
 | `api/` | FastAPI: `POST /v1/predict`, `GET /nurses/{id}/stress`, `GET /nurses`, `GET /v1/model`, `/metrics`; background drift monitor (PSI). |
@@ -102,7 +106,8 @@ docker compose up --build -d
 | http://localhost:3000 | Grafana, with **Pipeline health** and **Nurse stress** dashboards pre-loaded |
 | http://localhost:8000/docs | API (try `GET /sites`, `GET /sites/ward-a/nurses/6D/stress`, `GET /sites/ward-a/nurses/6D/explain`) |
 | http://localhost:8081 | Flink UI: job graph, watermarks, checkpoints |
-| http://localhost:8080 | Kafka UI: `stress-topic`, `stress-dlq`, `stress-late-events` |
+| http://localhost:8080 | Kafka UI: `stress-topic`, `stress-dlq`, `stress-late-events` (messages decoded through the registry) |
+| http://localhost:8085/subjects/stress-topic-value/versions | Schema Registry: the registered versions of the sensor schema |
 | http://localhost:9090 | Prometheus |
 | http://localhost:8099/received | Alerts the notifier posted to the mock webhook (set `WEBHOOK_URL` to post to Slack or another receiver instead) |
 
@@ -264,6 +269,7 @@ sequence against the live stack (`scripts/model_lifecycle_test.py`).
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
 | End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert from each site reaches the webhook with that site's rule, through a simulated webhook outage; the `site` tag from producer to API and Grafana; the latest stored window explained, with SHAP contributions that add up to the raw score | `python scripts/integration_test.py` |
 | Model lifecycle | Registry versions promoted to challenger and champion and rolled back with no restart; shadow comparison in the API and Prometheus; a model that breaks the window contract is refused | `python scripts/model_lifecycle_test.py` |
+| Schema evolution | Registry holds v1..v3 under BACKWARD and refuses an incompatible change (409); a v2 and a v3 producer at once, both decoded, the new field reaches InfluxDB only from v3; an unknown schema id and a truncated framed record go to the DLQ without a restart | `PRODUCER_SCHEMA_VERSIONS=2,3 docker compose up -d`, then `python scripts/schema_evolution_test.py` |
 | Runbook drills | Prediction API stopped mid-stream (job keeps running, windows go to the DLQ, scoring resumes by itself); Kafka broker restarted (job recovers without a hand on it) | `python scripts/runbook_drills.py` |
 | Load test (on demand) | Clean stack per config, LOAD_MULTIPLIER × parallelism matrix; throughput per hop, lag, busy time, CPU per container; writes `reports/benchmark.json` and [`docs/benchmarks.md`](docs/benchmarks.md) | `python scripts/benchmark.py`, or the *Benchmark* workflow (`workflow_dispatch`) |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
@@ -277,7 +283,7 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
 |---|---|
 | [`docs/runbook.md`](docs/runbook.md) | 7 failure scenarios: what you see, how to confirm, what to do; 5 of them are broken on purpose in CI |
 | [`docs/onboarding-a-new-site.md`](docs/onboarding-a-new-site.md) | Adding a hospital or ward: questions to ask, site id, per-site alert rule, go-live checklist |
-| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted |
+| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once, how models are promoted, how schemas evolve |
 | [`deploy/`](deploy/README.md) | Terraform for one VM with public read-only Grafana, and its monthly cost |
 | [`docs/benchmarks.md`](docs/benchmarks.md) | Measured throughput limits and the bottleneck found |
 
@@ -289,6 +295,18 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
   `config/sites.json`. The field was added to the Avro schema with a default, and the
   Flink deserializer still reads events written with the old schema (they land in site
   `default`), so a site's gateway can be upgraded after the pipeline.
+
+- **Schema changes are checked before they ship.** Every message carries the id of the
+  schema it was written with (Confluent wire format). The Flink job fetches that schema
+  from the registry once per id and resolves it to the current one, so old and new
+  gateways can write at the same time. The registry is set to BACKWARD: a new field needs a
+  default, and `register-schemas` stops the stack from starting if a change breaks that.
+  The deserializer never throws. An unknown id, an unreachable registry or a truncated
+  payload each go to the DLQ with their own reason and the original bytes. Grafana and
+  Prometheus count decoded events per writer schema, which shows when an old version is no
+  longer in use. The v3 field `battery_level` is **simulated** by the producer (the
+  dataset has none) and shows up as `battery_min` per window in InfluxDB.
+  → [ADR 0007](docs/adr/0007-schema-registry-backward.md)
 
 - **Alerts a charge nurse can use.** The served probabilities are calibrated (temperature
   scaling or isotonic, whichever has the lower Brier score of P(high) on held-out nurses), so

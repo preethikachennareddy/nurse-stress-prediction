@@ -25,7 +25,6 @@ sink lost un-flushed writes, windows would be missing.
     python scripts/checkpoint_recovery_test.py
 """
 import argparse
-import io
 import json
 import os
 import re
@@ -35,7 +34,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, FLINK, KAFKA, compose, dlq_since, fail, get_json, influx, log, run_source, running_job,  # noqa: E402
+from common import (API, FLINK, KAFKA, SensorDecoder, compose, dlq_since, fail, get_json, influx, log, run_source, running_job,  # noqa: E402
                     wait_for)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -88,16 +87,11 @@ def read_topic(topic, decode):
 
 
 def ground_truth(window_ms):
-    import avro.io
-    import avro.schema
-    schema = avro.schema.parse(open(os.path.join(ROOT, "schemas", "sensor_event.avsc")).read())
-    reader = avro.io.DatumReader(schema)
+    decoder = SensorDecoder()
 
     def decode(b):
-        try:
-            return valid_event(reader.read(avro.io.BinaryDecoder(io.BytesIO(b))))
-        except Exception:
-            return None
+        rec = decoder.decode(b)
+        return valid_event(rec) if rec else None
 
     events = [e for e in read_topic("stress-topic", decode) if e]
     late = Counter((d["nurseId"], d["eventTimeMs"]) for d in

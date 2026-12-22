@@ -76,6 +76,8 @@ jobs:
       # Per-site alert rules that fire with the placeholder model (see integration_test.py).
       SITES_FILE: sites.ci.json
       WEBHOOK_FAIL_FIRST: "2"
+      # Half the replay nurses write schema v2, half v3 (adds battery_level): old and new producers at once.
+      PRODUCER_SCHEMA_VERSIONS: "2,3"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -86,6 +88,8 @@ jobs:
         run: docker compose up -d --build
       - name: Integration test
         run: python scripts/integration_test.py
+      - name: Schema evolution (registry, BACKWARD, v2 + v3 producers)
+        run: python scripts/schema_evolution_test.py
       - name: Model lifecycle (registry promotion, hot reload, shadow challenger, refused contract)
         run: python scripts/model_lifecycle_test.py
       - name: Runbook drills (prediction API down, Kafka broker restart)
@@ -94,7 +98,7 @@ jobs:
         run: python scripts/checkpoint_recovery_test.py
       - name: Results
         if: always()
-        run: cat reports/e2e_latency.json reports/model_lifecycle.json reports/runbook_drills.json reports/checkpoint_recovery.json || true
+        run: cat reports/e2e_latency.json reports/schema_evolution.json reports/model_lifecycle.json reports/runbook_drills.json reports/checkpoint_recovery.json || true
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -110,7 +114,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps
-          docker compose logs --tail 200 jobmanager taskmanager stress-prediction-service csv-producer notifier webhook-mock
+          docker compose logs --tail 200 jobmanager taskmanager stress-prediction-service csv-producer notifier webhook-mock schema-registry register-schemas
       - name: Tear down
         if: always()
         run: docker compose down -v

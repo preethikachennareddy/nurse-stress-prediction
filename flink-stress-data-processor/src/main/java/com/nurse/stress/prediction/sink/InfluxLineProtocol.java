@@ -32,6 +32,7 @@ public final class InfluxLineProtocol {
         for (int i = 0; i < Features.FEATURE_NAMES.length; i++) {
             appendDouble(sb, Features.FEATURE_NAMES[i], p.window.values[i]);
         }
+        appendDouble(sb, "battery_min", p.window.batteryMin);  // skipped when NaN (writer without the field)
         if (p.window.maxKafkaTimestampMs > 0) {
             sb.append(",e2e_latency_ms=").append(writeTimeMs - p.window.maxKafkaTimestampMs).append('i');
         }

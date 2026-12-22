@@ -12,3 +12,4 @@ supersedes the old one, not by editing it.
 | [0004](0004-running-sum-features-lightgbm.md) | Serve LightGBM on running-sum window features, not the CNN | Accepted |
 | [0005](0005-at-least-once-idempotent-sinks.md) | At-least-once delivery into idempotent sinks | Accepted |
 | [0006](0006-model-registry-and-hot-reload.md) | MLflow registry, file hand-off to serving, hot reload with a fixed contract | Accepted |
+| [0007](0007-schema-registry-backward.md) | Schema Registry with BACKWARD compatibility; the deserializer never throws | Accepted |

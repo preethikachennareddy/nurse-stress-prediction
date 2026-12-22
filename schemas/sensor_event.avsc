@@ -2,7 +2,7 @@
   "type": "record",
   "name": "SensorRecord",
   "namespace": "com.nurse.stress.prediction",
-  "doc": "One Empatica E4 sample for one nurse. Single source of truth: the producer, the Flink job and the Dask fallback all load this file. Version 2 adds 'site' at the end; v1 records (no site) are still read (schemas/history/).",
+  "doc": "One Empatica E4 sample for one nurse. Single source of truth: the producer, the Flink job and the Dask fallback all load this file, and data/register_schemas.py registers it in the Schema Registry (subject stress-topic-value, BACKWARD). Version 3 adds 'battery_level'; v2 added 'site'. Older versions are in schemas/history/ and are still read.",
   "fields": [
     {
       "name": "X",
@@ -84,6 +84,15 @@
       ],
       "default": null,
       "doc": "Site (hospital or ward) id, [a-z0-9_-]; null = the default site"
+    },
+    {
+      "name": "battery_level",
+      "type": [
+        "null",
+        "float"
+      ],
+      "default": null,
+      "doc": "Wearable battery, percent (0-100); null = not reported. Not a model feature: shown next to the data so gaps can be explained."
     }
   ]
 }

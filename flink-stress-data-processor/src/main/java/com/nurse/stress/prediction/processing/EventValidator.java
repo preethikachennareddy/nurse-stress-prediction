@@ -43,6 +43,15 @@ public final class EventValidator {
     /** {@code site} may be null (producers older than the field): the event goes to the default site. */
     public static ParsedRecord validate(String site, String id, String datetime, Float x, Float y, Float z,
                                         Float eda, Float hr, Float temp) {
+        return validate(site, id, datetime, x, y, z, eda, hr, temp, null);
+    }
+
+    /**
+     * {@code battery} (schema v3) may be null. A battery reading outside 0..100 is dropped (NaN),
+     * not the event: the battery does not affect scoring.
+     */
+    public static ParsedRecord validate(String site, String id, String datetime, Float x, Float y, Float z,
+                                        Float eda, Float hr, Float temp, Float battery) {
         if (site != null && !Sites.SITE_ID.matcher(site).matches()) {
             return ParsedRecord.invalid("invalid_site", "site=" + site, id);
         }
@@ -73,6 +82,9 @@ public final class EventValidator {
         }
         SensorEvent e = new SensorEvent(id, eventTime, x, y, z, eda, hr, temp, 0L);
         e.site = site == null ? Sites.DEFAULT : site;
+        if (battery != null && battery >= 0f && battery <= 100f) {
+            e.batteryLevel = battery;
+        }
         return ParsedRecord.valid(e);
     }
 

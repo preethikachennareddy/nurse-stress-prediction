@@ -3,7 +3,7 @@ FROM python:3.11-slim
 WORKDIR /app
 COPY data/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
-COPY data/replay.py data/producer.py /app/
+COPY data/replay.py data/producer.py data/schema_registry.py data/register_schemas.py /app/
 COPY schemas /schemas
 ENV PYTHONUNBUFFERED=1
 CMD ["python", "/app/producer.py"]

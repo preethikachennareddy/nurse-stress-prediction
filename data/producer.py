@@ -9,6 +9,8 @@ REPLAY_SPEED        1.0 = real time. 10 = ten times faster. Event times keep the
                     original 32 Hz spacing either way, so windows stay valid.
 LOAD_MULTIPLIER     fan each recording out to N virtual nurses (6D-00 ... 6D-N)
                     to load-test the pipeline without distorting the signals.
+SITES               comma-separated site ids; virtual nurses are spread over them
+                    round-robin (replay.site_for). Empty: no site (default site).
 MALFORMED_RATE      fraction of messages deliberately broken (DLQ demo).
 LATE_RATE           fraction of events held back LATE_DELAY_S seconds so they
                     arrive after the watermark (late-data demo).
@@ -34,7 +36,7 @@ import csv
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from replay import (MALFORMED_KINDS, SAMPLE_INTERVAL_S, encode_avro,  # noqa: E402
-                    events_from_rows, load_schema, make_malformed)
+                    events_from_rows, load_schema, make_malformed, site_for)
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 TOPIC = os.getenv("TOPIC", "stress-topic")
@@ -43,6 +45,7 @@ SCHEMA_PATH = os.getenv("SCHEMA_PATH", "/schemas/sensor_event.avsc")
 NURSE_FILES = os.getenv("NURSE_FILES", "6D.csv,BG.csv").split(",")
 REPLAY_SPEED = float(os.getenv("REPLAY_SPEED", "1.0"))
 LOAD_MULTIPLIER = int(os.getenv("LOAD_MULTIPLIER", "1"))
+SITES = [s.strip() for s in os.getenv("SITES", "").split(",") if s.strip()]
 MALFORMED_RATE = float(os.getenv("MALFORMED_RATE", "0.001"))
 LATE_RATE = float(os.getenv("LATE_RATE", "0.0005"))
 LATE_DELAY_S = float(os.getenv("LATE_DELAY_S", "60"))
@@ -137,9 +140,10 @@ def main() -> None:
     base_offset = 0.0
     last_offset = 0.0
 
-    log(msg="producer started", topic=TOPIC, speed=REPLAY_SPEED, multiplier=LOAD_MULTIPLIER,
+    log(msg="producer started", topic=TOPIC, speed=REPLAY_SPEED, multiplier=LOAD_MULTIPLIER, sites=SITES,
         malformed_rate=MALFORMED_RATE, late_rate=LATE_RATE, max_events=MAX_EVENTS)
 
+    recording_index = {name.replace(".csv", ""): i for i, name in enumerate(NURSE_FILES)}
     zf = zipfile.ZipFile(ZIP_PATH)
     while True:
         for offset, _, ev in merged_stream(zf, base_offset):
@@ -160,7 +164,8 @@ def main() -> None:
 
             for k in range(LOAD_MULTIPLIER):
                 nurse_id = ev.nurse_id if LOAD_MULTIPLIER == 1 else f"{ev.nurse_id}-{k:02d}"
-                record = ev.to_record(run_start, nurse_id)
+                record = ev.to_record(run_start, nurse_id,
+                                      site_for(SITES, recording_index[ev.nurse_id], k, LOAD_MULTIPLIER))
                 key = nurse_id.encode()
                 roll = rng.random()
                 if roll < MALFORMED_RATE:

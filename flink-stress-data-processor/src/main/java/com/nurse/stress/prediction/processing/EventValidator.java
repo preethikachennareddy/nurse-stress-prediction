@@ -2,6 +2,7 @@ package com.nurse.stress.prediction.processing;
 
 import com.nurse.stress.prediction.model.ParsedRecord;
 import com.nurse.stress.prediction.model.SensorEvent;
+import com.nurse.stress.prediction.model.Sites;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -36,6 +37,15 @@ public final class EventValidator {
 
     public static ParsedRecord validate(String id, String datetime, Float x, Float y, Float z,
                                         Float eda, Float hr, Float temp) {
+        return validate(null, id, datetime, x, y, z, eda, hr, temp);
+    }
+
+    /** {@code site} may be null (producers older than the field): the event goes to the default site. */
+    public static ParsedRecord validate(String site, String id, String datetime, Float x, Float y, Float z,
+                                        Float eda, Float hr, Float temp) {
+        if (site != null && !Sites.SITE_ID.matcher(site).matches()) {
+            return ParsedRecord.invalid("invalid_site", "site=" + site, id);
+        }
         if (id == null || !NURSE_ID.matcher(id).matches()) {
             return ParsedRecord.invalid("invalid_id", "id=" + id, null);
         }
@@ -61,7 +71,9 @@ public final class EventValidator {
                         names[i] + "=" + v + " outside [" + ranges[i][0] + ", " + ranges[i][1] + "]", id);
             }
         }
-        return ParsedRecord.valid(new SensorEvent(id, eventTime, x, y, z, eda, hr, temp, 0L));
+        SensorEvent e = new SensorEvent(id, eventTime, x, y, z, eda, hr, temp, 0L);
+        e.site = site == null ? Sites.DEFAULT : site;
+        return ParsedRecord.valid(e);
     }
 
     /** 'yyyy-MM-dd HH:mm:ss[.fraction]', interpreted as UTC. */

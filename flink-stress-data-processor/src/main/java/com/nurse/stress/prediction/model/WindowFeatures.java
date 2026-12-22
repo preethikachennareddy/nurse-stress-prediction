@@ -3,6 +3,7 @@ package com.nurse.stress.prediction.model;
 /** Features for one nurse and one event-time window, ready to be scored. */
 public class WindowFeatures {
     public String nurseId;
+    public String site = Sites.DEFAULT;
     public long windowStartMs;
     public long windowEndMs;
     public int windowSeconds;

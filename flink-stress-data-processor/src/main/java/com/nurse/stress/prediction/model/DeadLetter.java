@@ -7,7 +7,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
  * so it can be inspected and replayed instead of crashing the job.
  *
  * reason: corrupt_avro | missing_field | out_of_range | bad_timestamp |
- *         invalid_id | late_event | prediction_failed
+ *         invalid_id | invalid_site | late_event | prediction_failed
  */
 public class DeadLetter {
     public String reason;
@@ -15,6 +15,8 @@ public class DeadLetter {
     /** Where it failed: deserialize, window, predict. */
     public String stage;
     public String nurseId;
+    /** Null when the message could not be read far enough to know it. */
+    public String site;
     public Long eventTimeMs;
     public String sourceTopic;
     public Integer partition;
@@ -51,6 +53,7 @@ public class DeadLetter {
         d.detail = "arrived after watermark + allowed lateness";
         d.stage = "window";
         d.nurseId = e.id;
+        d.site = e.site;
         d.eventTimeMs = e.eventTimeMs;
         d.kafkaTimestampMs = e.kafkaTimestampMs;
         d.payload = String.format(java.util.Locale.ROOT,
@@ -66,6 +69,7 @@ public class DeadLetter {
         d.detail = p.error;
         d.stage = "predict";
         d.nurseId = p.window.nurseId;
+        d.site = p.window.site;
         d.eventTimeMs = p.window.windowStartMs;
         d.kafkaTimestampMs = p.window.maxKafkaTimestampMs;
         d.payload = "{\"window_start_ms\":" + p.window.windowStartMs + ",\"n_events\":" + p.window.nEvents + "}";

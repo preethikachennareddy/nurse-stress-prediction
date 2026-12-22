@@ -2,15 +2,88 @@
   "type": "record",
   "name": "SensorRecord",
   "namespace": "com.nurse.stress.prediction",
-  "doc": "One Empatica E4 sample for one nurse. Single source of truth: the producer, the Flink job and the Dask fallback all load this file.",
+  "doc": "One Empatica E4 sample for one nurse. Single source of truth: the producer, the Flink job and the Dask fallback all load this file. Version 2 adds 'site' at the end; v1 records (no site) are still read (schemas/history/).",
   "fields": [
-    {"name": "X", "type": ["null", "float"], "default": null, "doc": "Accelerometer X (1/64 g)"},
-    {"name": "Y", "type": ["null", "float"], "default": null, "doc": "Accelerometer Y (1/64 g)"},
-    {"name": "Z", "type": ["null", "float"], "default": null, "doc": "Accelerometer Z (1/64 g)"},
-    {"name": "EDA", "type": ["null", "float"], "default": null, "doc": "Electrodermal activity (microsiemens)"},
-    {"name": "HR", "type": ["null", "float"], "default": null, "doc": "Heart rate (bpm)"},
-    {"name": "TEMP", "type": ["null", "float"], "default": null, "doc": "Skin temperature (Celsius)"},
-    {"name": "id", "type": ["null", "string"], "default": null, "doc": "Nurse id"},
-    {"name": "datetime", "type": ["null", "string"], "default": null, "doc": "Event time, UTC, 'yyyy-MM-dd HH:mm:ss.SSS'"}
+    {
+      "name": "X",
+      "type": [
+        "null",
+        "float"
+      ],
+      "default": null,
+      "doc": "Accelerometer X (1/64 g)"
+    },
+    {
+      "name": "Y",
+      "type": [
+        "null",
+        "float"
+      ],
+      "default": null,
+      "doc": "Accelerometer Y (1/64 g)"
+    },
+    {
+      "name": "Z",
+      "type": [
+        "null",
+        "float"
+      ],
+      "default": null,
+      "doc": "Accelerometer Z (1/64 g)"
+    },
+    {
+      "name": "EDA",
+      "type": [
+        "null",
+        "float"
+      ],
+      "default": null,
+      "doc": "Electrodermal activity (microsiemens)"
+    },
+    {
+      "name": "HR",
+      "type": [
+        "null",
+        "float"
+      ],
+      "default": null,
+      "doc": "Heart rate (bpm)"
+    },
+    {
+      "name": "TEMP",
+      "type": [
+        "null",
+        "float"
+      ],
+      "default": null,
+      "doc": "Skin temperature (Celsius)"
+    },
+    {
+      "name": "id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Nurse id"
+    },
+    {
+      "name": "datetime",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Event time, UTC, 'yyyy-MM-dd HH:mm:ss.SSS'"
+    },
+    {
+      "name": "site",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Site (hospital or ward) id, [a-z0-9_-]; null = the default site"
+    }
   ]
 }

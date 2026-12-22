@@ -1,0 +1,15 @@
+#cloud-config
+# Installs Docker, clones the repo and starts the stack with the public overrides.
+# Progress: ssh in, then `tail -f /var/log/cloud-init-output.log`.
+package_update: true
+packages: [ca-certificates, curl, git]
+write_files:
+  - path: /etc/nurse-stress.env
+    permissions: "0600"
+    content: |
+      GRAFANA_ADMIN_PASSWORD=${grafana_admin_password}
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker ubuntu
+  - git clone --depth 1 --branch ${repo_ref} ${repo_url} /opt/nurse-stress
+  - cd /opt/nurse-stress && docker compose --env-file /etc/nurse-stress.env -f docker-compose.yml -f deploy/docker-compose.public.yml up --build -d

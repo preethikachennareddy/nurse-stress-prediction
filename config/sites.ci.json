@@ -1,0 +1,7 @@
+{
+  "_doc": "CI only: thresholds of 0 make the placeholder model's scores open an alert at each site, with a different K per site, so the end-to-end test can check that each site's alerts carry that site's rule.",
+  "sites": {
+    "ward-a": {"display_name": "Ward A (CI)", "alerting": {"threshold_on": 0.0, "threshold_off": 0.0, "k_on": 1}},
+    "ward-b": {"display_name": "Ward B (CI)", "alerting": {"threshold_on": 0.0, "threshold_off": 0.0, "k_on": 2}}
+  }
+}

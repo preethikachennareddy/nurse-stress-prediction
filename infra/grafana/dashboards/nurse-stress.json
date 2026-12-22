@@ -35,7 +35,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(stress_alerts_active) or vector(0)",
+          "expr": "sum(stress_alerts_active{site=~\"$site\"}) or vector(0)",
           "legendFormat": "",
           "refId": "A"
         }
@@ -97,8 +97,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (nurse_id) (stress_alerts_active)",
-          "legendFormat": "{{nurse_id}}",
+          "expr": "max by (site, nurse_id) (stress_alerts_active{site=~\"$site\"})",
+          "legendFormat": "{{nurse_id}} ({{site}})",
           "refId": "A"
         }
       ],
@@ -228,10 +228,10 @@
             "type": "influxdb",
             "uid": "influxdb"
           },
-          "query": "SELECT last(\"stress_level\") FROM \"stress_predictions\" WHERE \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY \"id\"",
+          "query": "SELECT last(\"stress_level\") FROM \"stress_predictions\" WHERE \"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY \"site\", \"id\"",
           "rawQuery": true,
           "resultFormat": "time_series",
-          "alias": "$tag_id",
+          "alias": "$tag_id ($tag_site)",
           "refId": "A"
         }
       ],
@@ -310,10 +310,10 @@
             "type": "influxdb",
             "uid": "influxdb"
           },
-          "query": "SELECT count(\"stress_level\") FROM \"stress_predictions\" WHERE \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY \"id\"",
+          "query": "SELECT count(\"stress_level\") FROM \"stress_predictions\" WHERE \"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY \"site\", \"id\"",
           "rawQuery": true,
           "resultFormat": "time_series",
-          "alias": "$tag_id",
+          "alias": "$tag_id ($tag_site)",
           "refId": "A"
         }
       ],
@@ -369,10 +369,10 @@
             "type": "influxdb",
             "uid": "influxdb"
           },
-          "query": "SELECT last(\"stress_level\") FROM \"stress_predictions\" WHERE \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"id\" fill(none)",
+          "query": "SELECT last(\"stress_level\") FROM \"stress_predictions\" WHERE \"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"site\", \"id\" fill(none)",
           "rawQuery": true,
           "resultFormat": "time_series",
-          "alias": "$tag_id",
+          "alias": "$tag_id ($tag_site)",
           "refId": "A"
         }
       ],
@@ -427,10 +427,10 @@
             "type": "influxdb",
             "uid": "influxdb"
           },
-          "query": "SELECT mean(\"p_2\") FROM \"stress_predictions\" WHERE \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"id\" fill(none)",
+          "query": "SELECT mean(\"p_2\") FROM \"stress_predictions\" WHERE \"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"site\", \"id\" fill(none)",
           "rawQuery": true,
           "resultFormat": "time_series",
-          "alias": "$tag_id",
+          "alias": "$tag_id ($tag_site)",
           "refId": "A"
         }
       ],
@@ -484,10 +484,10 @@
             "type": "influxdb",
             "uid": "influxdb"
           },
-          "query": "SELECT mean(\"hr_mean\") FROM \"stress_predictions\" WHERE \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"id\" fill(none)",
+          "query": "SELECT mean(\"hr_mean\") FROM \"stress_predictions\" WHERE \"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"site\", \"id\" fill(none)",
           "rawQuery": true,
           "resultFormat": "time_series",
-          "alias": "$tag_id",
+          "alias": "$tag_id ($tag_site)",
           "refId": "A"
         }
       ],
@@ -539,10 +539,10 @@
             "type": "influxdb",
             "uid": "influxdb"
           },
-          "query": "SELECT mean(\"eda_mean\") FROM \"stress_predictions\" WHERE \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"id\" fill(none)",
+          "query": "SELECT mean(\"eda_mean\") FROM \"stress_predictions\" WHERE \"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"site\", \"id\" fill(none)",
           "rawQuery": true,
           "resultFormat": "time_series",
-          "alias": "$tag_id",
+          "alias": "$tag_id ($tag_site)",
           "refId": "A"
         }
       ],
@@ -594,10 +594,10 @@
             "type": "influxdb",
             "uid": "influxdb"
           },
-          "query": "SELECT mean(\"temp_mean\") FROM \"stress_predictions\" WHERE \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"id\" fill(none)",
+          "query": "SELECT mean(\"temp_mean\") FROM \"stress_predictions\" WHERE \"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter GROUP BY time($__interval), \"site\", \"id\" fill(none)",
           "rawQuery": true,
           "resultFormat": "time_series",
-          "alias": "$tag_id",
+          "alias": "$tag_id ($tag_site)",
           "refId": "A"
         }
       ],
@@ -760,6 +760,24 @@
   "templating": {
     "list": [
       {
+        "name": "site",
+        "label": "Site",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb"
+        },
+        "query": "SHOW TAG VALUES FROM \"stress_predictions\" WITH KEY = \"site\"",
+        "definition": "SHOW TAG VALUES FROM \"stress_predictions\" WITH KEY = \"site\"",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
         "name": "nurse",
         "label": "Nurse",
         "type": "query",
@@ -767,8 +785,8 @@
           "type": "influxdb",
           "uid": "influxdb"
         },
-        "query": "SHOW TAG VALUES FROM \"stress_predictions\" WITH KEY = \"id\"",
-        "definition": "SHOW TAG VALUES FROM \"stress_predictions\" WITH KEY = \"id\"",
+        "query": "SHOW TAG VALUES FROM \"stress_predictions\" WITH KEY = \"id\" WHERE \"site\" =~ /^$site$/",
+        "definition": "SHOW TAG VALUES FROM \"stress_predictions\" WITH KEY = \"id\" WHERE \"site\" =~ /^$site$/",
         "refresh": 2,
         "multi": true,
         "includeAll": true,

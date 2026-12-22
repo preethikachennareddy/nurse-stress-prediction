@@ -88,13 +88,22 @@ class Event:
     HR: Optional[float]
     TEMP: Optional[float]
 
-    def to_record(self, run_start: datetime, nurse_id: Optional[str] = None) -> dict:
+    def to_record(self, run_start: datetime, nurse_id: Optional[str] = None, site: Optional[str] = None) -> dict:
         return {
             "X": self.X, "Y": self.Y, "Z": self.Z,
             "EDA": self.EDA, "HR": self.HR, "TEMP": self.TEMP,
             "id": nurse_id or self.nurse_id,
             "datetime": format_ts(run_start + timedelta(seconds=self.offset_s)),
+            "site": site,
         }
+
+
+def site_for(sites: list, recording_index: int, copy: int, multiplier: int) -> Optional[str]:
+    """Spread virtual nurses over sites round-robin: recording r, copy k is nurse
+    r * multiplier + k. No sites configured: None (the pipeline's default site)."""
+    if not sites:
+        return None
+    return sites[(recording_index * multiplier + copy) % len(sites)]
 
 
 def events_from_rows(rows, nurse_id: str) -> Iterator[Event]:

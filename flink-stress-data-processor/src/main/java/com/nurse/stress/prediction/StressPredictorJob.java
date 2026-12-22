@@ -1,6 +1,12 @@
 package com.nurse.stress.prediction;
 
-import com.nurse.stress.prediction.alerting.AlertParams;
+import com.nurse.stress.prediction.alerting.SiteAlertParams;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import java.io.File;
+import java.io.IOException;
 import com.nurse.stress.prediction.config.JobConfig;
 import com.nurse.stress.prediction.model.Alert;
 import com.nurse.stress.prediction.model.ParsedRecord;
@@ -35,12 +41,24 @@ import org.apache.kafka.clients.consumer.OffsetResetStrategy;
  *  - Restart strategy (fixed delay) is set in the cluster config.
  */
 public class StressPredictorJob {
+    private static final Logger LOG = LoggerFactory.getLogger(StressPredictorJob.class);
+
+    /** The sites file, or null if there is none. A file that exists but does not parse fails the job. */
+    static JsonNode readSites(String path) throws IOException {
+        File f = new File(path);
+        if (!f.exists()) {
+            LOG.warn("no sites file at {}: every site uses the model's alert rule", path);
+            return null;
+        }
+        return new ObjectMapper().readTree(f);
+    }
 
     public static void main(String[] args) throws Exception {
         JobConfig cfg = JobConfig.fromEnv();
         ModelContract.Info model = ModelContract.fetch(cfg.predictionUrl, cfg.windowSecondsFallback, 60);
         int windowSeconds = model.windowSeconds;
-        AlertParams alertParams = AlertParams.resolve(cfg, model.alerting);
+        SiteAlertParams alertParams = SiteAlertParams.resolve(cfg, model.alerting, readSites(cfg.sitesConfig));
+        LOG.info("alert rule: {}", alertParams);
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(cfg.parallelism);

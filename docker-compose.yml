@@ -95,6 +95,7 @@ services:
       TOPIC: stress-topic
       REPLAY_SPEED: ${REPLAY_SPEED:-1.0}
       LOAD_MULTIPLIER: ${LOAD_MULTIPLIER:-1}
+      SITES: ${SITES:-ward-a,ward-b}
       MALFORMED_RATE: ${MALFORMED_RATE:-0.001}
       LATE_RATE: ${LATE_RATE:-0.0005}
       MAX_EVENTS: ${MAX_EVENTS:-0}
@@ -124,6 +125,9 @@ services:
     environment:
       INFLUX_URL: http://influxdb:8086
       INFLUX_DB: flink_sink
+      SITES_CONFIG: /config/${SITES_FILE:-sites.json}
+    volumes:
+      - ./config:/config:ro
     depends_on:
       influxdb: {condition: service_healthy}
     restart: unless-stopped
@@ -147,8 +151,11 @@ services:
       ALERT_THRESHOLD_OFF: ${ALERT_THRESHOLD_OFF:-}
       ALERT_K_ON: ${ALERT_K_ON:-}
       ALERT_K_OFF: ${ALERT_K_OFF:-}
+      # Per-site settings (alert rule overrides): config/sites.json, read at job start.
+      SITES_CONFIG: /opt/flink/sites/${SITES_FILE:-sites.json}
     volumes:
       - flink-checkpoints:/opt/flink/checkpoints
+      - ./config:/opt/flink/sites:ro
     depends_on:
       create-topics: {condition: service_completed_successfully}
       stress-prediction-service: {condition: service_healthy}

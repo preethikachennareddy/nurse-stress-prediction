@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from replay import (MALFORMED_KINDS, SAMPLE_INTERVAL_S, decode_avro, encode_avro, events_from_rows,
-                    format_ts, load_schema, make_malformed)
+                    format_ts, load_schema, make_malformed, site_for)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = load_schema(os.path.join(ROOT, "schemas", "sensor_event.avsc"))
@@ -17,7 +17,7 @@ def rows(times):
 
 def test_avro_round_trip_with_shared_schema():
     rec = {"X": 1.0, "Y": 2.0, "Z": 60.0, "EDA": 0.5, "HR": 88.0, "TEMP": 33.0, "id": "6D",
-           "datetime": "2020-07-16 14:49:00.031"}
+           "datetime": "2020-07-16 14:49:00.031", "site": "ward-a"}
     assert decode_avro(encode_avro(rec, SCHEMA), SCHEMA) == rec
 
 
@@ -70,7 +70,7 @@ def test_fast_encoder_writes_the_same_bytes_as_the_reference_library(kind):
     # Same bytes as the reference writer for good records, nulls and every malformed kind.
     rng = random.Random(3)
     rec = {"X": -1.5, "Y": None, "Z": 63.0, "EDA": 0.0, "HR": 78.25, "TEMP": None, "id": "6D-07",
-           "datetime": "2026-12-22 04:00:00.031"}
+           "datetime": "2026-12-22 04:00:00.031", "site": None}
     if kind is None:
         assert encode_avro(rec, SCHEMA) == _reference_encode(rec, SCHEMA)
     elif kind != "corrupt_bytes":
@@ -116,3 +116,25 @@ def test_the_two_replay_nurses_hash_to_different_partitions_under_murmur2():
     # 2-partition topic. scripts/integration_test.py checks that both partitions get data.
     from kafka.partitioner.default import murmur2
     assert {(murmur2(k) & 0x7FFFFFFF) % 2 for k in (b"6D", b"BG")} == {0, 1}
+
+
+def test_virtual_nurses_are_spread_over_sites_round_robin():
+    assert site_for([], 0, 0, 1) is None
+    # Two recordings, no fan-out: 6D -> ward-a, BG -> ward-b.
+    assert [site_for(["ward-a", "ward-b"], r, 0, 1) for r in (0, 1)] == ["ward-a", "ward-b"]
+    # Fan-out 3 over 2 sites: nurse r*3+k.
+    got = [site_for(["a", "b"], r, k, 3) for r in (0, 1) for k in range(3)]
+    assert got == ["a", "b", "a", "b", "a", "b"]
+
+
+def test_v2_bytes_are_the_v1_bytes_plus_the_site_field():
+    # Why Flink can read both: "site" is appended, so a v1 record is a strict prefix of the v2
+    # record with site=null (1 byte: union branch 0). schemas/history keeps v1 for the fallback.
+    v1 = load_schema(os.path.join(ROOT, "schemas", "history", "sensor_event.v1.avsc"))
+    rec = {"X": 1.0, "Y": 2.0, "Z": 60.0, "EDA": 0.5, "HR": 88.0, "TEMP": 33.0, "id": "6D",
+           "datetime": "2020-07-16 14:49:00.031"}
+    old = encode_avro(rec, v1)
+    new = encode_avro({**rec, "site": None}, SCHEMA)
+    assert new == old + b"\x00"
+    assert [f.name for f in SCHEMA.fields][:-1] == [f.name for f in v1.fields]
+    assert SCHEMA.fields[-1].name == "site" and SCHEMA.fields[-1].has_default

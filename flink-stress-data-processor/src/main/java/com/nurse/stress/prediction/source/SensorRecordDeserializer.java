@@ -14,6 +14,8 @@ import org.apache.flink.util.Collector;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Base64;
 
 /**
@@ -26,10 +28,19 @@ import java.util.Base64;
  *
  * The schema is loaded from schemas/sensor_event.avsc (copied into the jar),
  * the same file the producer uses.
+ *
+ * Schema evolution without a registry: messages carry no schema id, so a record
+ * that does not decode with the current schema is retried as written with each
+ * older schema in schemas/history/ (resolved to the current one, so new fields
+ * get their defaults: an old producer's events land in the default site). A
+ * message is invalid only if no known version reads it exactly.
  */
 public class SensorRecordDeserializer implements KafkaRecordDeserializationSchema<ParsedRecord> {
 
+    static final String[] HISTORY = {"/history/sensor_event.v1.avsc"};
+
     private transient GenericDatumReader<GenericRecord> reader;
+    private transient List<GenericDatumReader<GenericRecord>> olderReaders;
     private transient BinaryDecoder decoder;
 
     @Override
@@ -38,8 +49,42 @@ public class SensorRecordDeserializer implements KafkaRecordDeserializationSchem
             if (in == null) {
                 throw new IllegalStateException("sensor_event.avsc not found on classpath");
             }
-            reader = new GenericDatumReader<>(new Schema.Parser().parse(in));
+            Schema current = new Schema.Parser().parse(in);
+            reader = new GenericDatumReader<>(current);
+            olderReaders = new ArrayList<>();
+            for (String path : HISTORY) {
+                try (InputStream old = getClass().getResourceAsStream(path)) {
+                    if (old == null) {
+                        throw new IllegalStateException(path + " not found on classpath");
+                    }
+                    olderReaders.add(new GenericDatumReader<>(new Schema.Parser().parse(old), current));
+                }
+            }
         }
+    }
+
+    /** Decodes with the current schema, then with each older one; null if none reads all bytes. */
+    private GenericRecord decode(byte[] value, String[] error) {
+        List<GenericDatumReader<GenericRecord>> all = new ArrayList<>();
+        all.add(reader);
+        all.addAll(olderReaders);
+        for (GenericDatumReader<GenericRecord> r : all) {
+            try {
+                decoder = DecoderFactory.get().binaryDecoder(value, decoder);
+                GenericRecord rec = r.read(null, decoder);
+                if (decoder.isEnd()) {
+                    return rec;
+                }
+                if (error[0] == null) {
+                    error[0] = "trailing bytes after record";
+                }
+            } catch (Exception e) {
+                if (error[0] == null) {
+                    error[0] = e.getClass().getSimpleName() + ": " + e.getMessage();
+                }
+            }
+        }
+        return null;
     }
 
     @Override
@@ -52,19 +97,14 @@ public class SensorRecordDeserializer implements KafkaRecordDeserializationSchem
         if (value == null || value.length == 0) {
             return invalidRaw("corrupt_avro", "empty message", value, null);
         }
-        GenericRecord r;
-        try {
-            decoder = DecoderFactory.get().binaryDecoder(value, decoder);
-            r = reader.read(null, decoder);
-            if (!decoder.isEnd()) {
-                return invalidRaw("corrupt_avro", "trailing bytes after record", value, null);
-            }
-        } catch (Exception e) {
-            return invalidRaw("corrupt_avro", e.getClass().getSimpleName() + ": " + e.getMessage(), value, null);
+        String[] error = new String[1];
+        GenericRecord r = decode(value, error);
+        if (r == null) {
+            return invalidRaw("corrupt_avro", error[0], value, null);
         }
         String id = str(r.get("id"));
         ParsedRecord parsed = EventValidator.validate(
-                id, str(r.get("datetime")),
+                str(r.get("site")), id, str(r.get("datetime")),
                 (Float) r.get("X"), (Float) r.get("Y"), (Float) r.get("Z"),
                 (Float) r.get("EDA"), (Float) r.get("HR"), (Float) r.get("TEMP"));
         if (!parsed.isValid()) {

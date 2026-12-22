@@ -1,5 +1,6 @@
 package com.nurse.stress.prediction.processing;
 
+import com.nurse.stress.prediction.model.Sites;
 import com.nurse.stress.prediction.model.WindowAccumulator;
 import com.nurse.stress.prediction.model.WindowFeatures;
 import org.apache.flink.configuration.Configuration;
@@ -25,11 +26,12 @@ public class WindowFeaturesFunction
     }
 
     @Override
-    public void process(String nurseId, Context ctx, Iterable<WindowAccumulator> input,
+    public void process(String key, Context ctx, Iterable<WindowAccumulator> input,
                         Collector<WindowFeatures> out) {
         WindowAccumulator acc = input.iterator().next();
         WindowFeatures w = new WindowFeatures();
-        w.nurseId = nurseId;
+        w.nurseId = Sites.nurseOf(key);
+        w.site = Sites.siteOf(key);
         w.windowStartMs = ctx.window().getStart();
         w.windowEndMs = ctx.window().getEnd();
         w.windowSeconds = windowSeconds;

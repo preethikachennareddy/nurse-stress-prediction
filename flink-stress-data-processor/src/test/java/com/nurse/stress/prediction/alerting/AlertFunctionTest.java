@@ -157,4 +157,37 @@ class AlertFunctionTest {
         assertEquals(AlertParams.DEFAULT_THRESHOLD_ON, d.thresholdOn);
         assertEquals(AlertParams.DEFAULT_K_ON, d.kOn);
     }
+
+    @Test
+    void eachSiteUsesItsOwnRuleAndAlertIdsIncludeTheSite() throws Exception {
+        SiteAlertParams sites = SiteAlertParams.resolve(new com.nurse.stress.prediction.config.JobConfig(),
+                null, SiteAlertParamsTest.json(
+                        "{\"sites\": {\"ward-a\": {\"alerting\": {\"threshold_on\": 0.5, \"threshold_off\": 0.4, "
+                                + "\"k_on\": 1}}, \"ward-b\": {\"alerting\": {\"threshold_on\": 0.5, "
+                                + "\"threshold_off\": 0.4, \"k_on\": 2}}}}"));
+        var h = new KeyedOneInputStreamOperatorTestHarness<>(
+                new KeyedProcessOperator<>(new AlertFunction(sites, W)),
+                (Prediction p) -> com.nurse.stress.prediction.model.Sites.key(p.window.site, p.window.nurseId),
+                Types.STRING);
+        h.open();
+        for (String site : new String[] {"ward-a", "ward-b"}) {
+            Prediction p = scored("N1", 0, 0.9);
+            p.window.site = site;
+            h.processElement(new StreamRecord<>(p, W - 1));
+        }
+        h.processWatermark(W - 1);
+        List<Alert> out = h.extractOutputValues();
+        assertEquals(1, out.size(), "ward-b needs 2 windows");
+        assertEquals("ward-a/N1:0", out.get(0).alertId);
+        assertEquals("ward-a", out.get(0).site);
+        assertEquals("N1", out.get(0).nurseId);
+        assertEquals(1, out.get(0).kOn);
+        Prediction second = scored("N1", W, 0.9);
+        second.window.site = "ward-b";
+        h.processElement(new StreamRecord<>(second, 2 * W - 1));
+        h.processWatermark(2 * W - 1);
+        out = h.extractOutputValues();
+        assertEquals("ward-b/N1:30000", out.get(out.size() - 1).alertId, "opens at its 2nd high window");
+        assertEquals(2, out.get(out.size() - 1).kOn);
+    }
 }

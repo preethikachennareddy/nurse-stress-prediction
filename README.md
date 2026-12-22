@@ -94,7 +94,7 @@ docker compose up --build -d
 | Open | For |
 |---|---|
 | http://localhost:3000 | Grafana, with **Pipeline health** and **Nurse stress** dashboards pre-loaded |
-| http://localhost:8000/docs | API (try `GET /nurses/6D/stress`) |
+| http://localhost:8000/docs | API (try `GET /sites`, `GET /sites/ward-a/nurses/6D/stress`) |
 | http://localhost:8081 | Flink UI: job graph, watermarks, checkpoints |
 | http://localhost:8080 | Kafka UI: `stress-topic`, `stress-dlq`, `stress-late-events` |
 | http://localhost:9090 | Prometheus |
@@ -102,6 +102,38 @@ docker compose up --build -d
 
 The first predictions appear about one window length (30 s by default) plus 5 s after the
 job starts.
+
+### 2-minute demo script
+
+For showing the system to someone, after the stack has run for about 3 minutes:
+
+1. **(20 s) The data.** Grafana → *Nurse stress*, *Site* = `ward-a`: one nurse's stress
+   level, P(high stress), heart rate and EDA, one point per 30 s window. "Each point is a
+   window of real E4 wearable data, scored by a model that was evaluated only on nurses it
+   never saw."
+2. **(20 s) Sites.** Switch *Site* to `ward-b`, then open
+   http://localhost:8000/sites: each ward has its own nurses and its own alert rule
+   (`config/sites.json`). Adding a hospital is a config change:
+   [`docs/onboarding-a-new-site.md`](docs/onboarding-a-new-site.md).
+3. **(30 s) Break it.** *Pipeline health*, then `docker compose kill taskmanager`.
+   Throughput drops to 0 and lag builds. `docker compose start taskmanager`: the job
+   restores from its last checkpoint and catches up, with no window lost or counted twice.
+   This is what the GIF below shows, and CI checks it on every push.
+4. **(20 s) Bad data.** *Pipeline health* → "Dead letters by reason": malformed and late
+   events are routed to `stress-dlq` with a reason instead of crashing the job (Kafka UI,
+   http://localhost:8080).
+5. **(20 s) Alerts.** http://localhost:8099/received shows the alerts the notifier posted
+   (with the placeholder model, try `SITES_FILE=sites.ci.json docker compose up -d` for
+   alerts that fire immediately). If the webhook is down, alerts wait in Kafka and are
+   retried, never dropped.
+6. **(10 s) Where it would run.** [`deploy/`](deploy/README.md): one VM with Terraform,
+   public read-only Grafana, priced from AWS's price list; [`docs/runbook.md`](docs/runbook.md)
+   for when it breaks.
+
+![Grafana during a TaskManager kill](assets/demo-taskmanager-kill.gif)
+
+*Pipeline health* while the TaskManager is SIGKILLed and restarted (recorded with
+`python scripts/demo/record_gif.py`; 75 s of wall time at 2.5× speed).
 
 Useful knobs (set before `docker compose up`):
 
@@ -113,7 +145,9 @@ Useful knobs (set before `docker compose up`):
 | `LATE_RATE` | `0.0005` | Share of events held back 60 s (late-data demo) |
 | `CHECKPOINT_INTERVAL_MS` | `10000` | Flink checkpoint interval |
 | `WEBHOOK_URL` | mock receiver | Where alerts are posted |
-| `ALERT_THRESHOLD_ON`, `ALERT_THRESHOLD_OFF`, `ALERT_K_ON`, `ALERT_K_OFF` | from the model | Override the alert rule chosen at training time |
+| `SITES` | `ward-a,ward-b` | Sites the replay nurses are spread over (round-robin) |
+| `SITES_FILE` | `sites.json` | File in `config/` with per-site settings and alert rules |
+| `ALERT_THRESHOLD_ON`, `ALERT_THRESHOLD_OFF`, `ALERT_K_ON`, `ALERT_K_OFF` | from the model, then the sites file | Override the alert rule at every site (drills, tests) |
 
 ## Model
 
@@ -169,13 +203,31 @@ run into `reports/` and run the same script.
 | Python unit | Feature contract, API endpoints and validation, drift/PSI, producer encoding, training pipeline smoke test, personalised baselines (no look-ahead, warm-up, decision rule), calibration (and that the API applies exactly what training exported), alert rule and its evaluation, notifier retries and de-duplication | `pytest tests` |
 | Java unit | Validation rules, Avro decoding of bad messages, InfluxDB line format, **feature parity and alert-rule parity with Python**, alert operator (out-of-order scores, re-fires, no-data timer, checkpoint/restore) | `cd flink-stress-data-processor && mvn verify` |
 | Flink mini-cluster | Whole processing graph on a local Flink: windowing, late side output, dead letters, failed predictions via a stub HTTP server | (part of `mvn verify`) |
-| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert reaches the webhook through a simulated webhook outage | `python scripts/integration_test.py` |
+| End-to-end | Full stack in Docker: every hop from producer to API, DLQ, Prometheus, Grafana; steady-state end-to-end latency (fails if it can't be measured); an alert from each site reaches the webhook with that site's rule, through a simulated webhook outage; the `site` tag from producer to API and Grafana | `python scripts/integration_test.py` |
+| Runbook drills | Prediction API stopped mid-stream (job keeps running, windows go to the DLQ, scoring resumes by itself); Kafka broker restarted (job recovers without a hand on it) | `python scripts/runbook_drills.py` |
 | Fault tolerance | Kill TaskManager mid-stream, verify exact per-window counts against Kafka | `python scripts/checkpoint_recovery_test.py` |
 | Docs | The README results block matches `reports/results.json` and `reports/checkpoint_recovery.json` | `python scripts/update_readme_results.py --check` |
 
 All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
+## Operating it
+
+| Doc | For |
+|---|---|
+| [`docs/runbook.md`](docs/runbook.md) | 7 failure scenarios: what you see, how to confirm, what to do; 4 of them are broken on purpose in CI |
+| [`docs/onboarding-a-new-site.md`](docs/onboarding-a-new-site.md) | Adding a hospital or ward: questions to ask, site id, per-site alert rule, go-live checklist |
+| [`docs/adr/`](docs/adr/README.md) | Why Flink, why the model is called over HTTP, why held-out nurses, why running-sum features, why at-least-once |
+| [`deploy/`](deploy/README.md) | Terraform for one VM with public read-only Grafana, and its monthly cost |
+| [`docs/benchmarks.md`](docs/benchmarks.md) | Measured throughput limits and the bottleneck found |
+
 ## Design notes
+
+- **Sites.** Every event carries a `site` (hospital or ward). Flink keys state by site and
+  nurse, InfluxDB tags predictions with it, the API serves `/sites/{site}/nurses/...`,
+  Grafana filters by it, and each site can override the model's alert rule in
+  `config/sites.json`. The field was added to the Avro schema with a default, and the
+  Flink deserializer still reads events written with the old schema (they land in site
+  `default`), so a site's gateway can be upgraded after the pipeline.
 
 - **Alerts a charge nurse can use.** The served probabilities are calibrated (temperature
   scaling or isotonic, whichever has the lower Brier score of P(high) on held-out nurses), so
@@ -209,15 +261,17 @@ All of these run in GitHub Actions on every push ([`.github/workflows/ci.yml`](.
 ```
 api/                         FastAPI service (+ drift monitor)
 data/                        replay producer, topic setup, recorded data for 2 nurses
-docs/checkpoint-recovery.md  how fault tolerance is tested
+config/                      per-site settings (sites.json; sites.ci.json for CI)
+deploy/                      Terraform for one VM + public read-only Grafana, with cost
+docs/                        runbook, site onboarding, ADRs, benchmarks, recovery testing
 flink-stress-data-processor/ Flink job (Java 17, Maven)
 infra/                       Prometheus + Grafana provisioning, dashboards as code
 ml_model/stress_ml/          training, evaluation, CNN, report
 ml_model/artifacts/          served model (model.txt + metadata.json)
 reports/                     model report, figures, recovery test result
 notifier/                    alert notifier (Kafka -> webhook) and mock webhook
-schemas/                     Avro schema (single source of truth)
-scripts/                     end-to-end and recovery tests, README results generator
+schemas/                     Avro schema (single source of truth) and its previous versions
+scripts/                     end-to-end, recovery and runbook-drill tests, demo GIF recorder, README results generator
 tests/                       Python tests and the shared feature-parity fixture
 dask-fallback/               optional Dask batch processor
 streamlit_dashboard.py       standalone demo (simulated data)

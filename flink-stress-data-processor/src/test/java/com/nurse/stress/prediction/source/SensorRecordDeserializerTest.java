@@ -26,7 +26,16 @@ class SensorRecordDeserializerTest {
     }
 
     static byte[] encode(Float hr, String datetime) throws Exception {
-        Schema s = schema();
+        return encode(schema(), hr, datetime, null);
+    }
+
+    static Schema v1() throws Exception {
+        try (InputStream in = SensorRecordDeserializerTest.class.getResourceAsStream("/history/sensor_event.v1.avsc")) {
+            return new Schema.Parser().parse(in);
+        }
+    }
+
+    static byte[] encode(Schema s, Float hr, String datetime, String site) throws Exception {
         GenericRecord r = new GenericData.Record(s);
         r.put("X", 1f);
         r.put("Y", 2f);
@@ -36,6 +45,9 @@ class SensorRecordDeserializerTest {
         r.put("TEMP", 33f);
         r.put("id", "6D");
         r.put("datetime", datetime);
+        if (s.getField("site") != null) {
+            r.put("site", site);
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         BinaryEncoder enc = EncoderFactory.get().binaryEncoder(out, null);
         new GenericDatumWriter<GenericRecord>(s).write(r, enc);
@@ -78,5 +90,30 @@ class SensorRecordDeserializerTest {
         assertEquals("out_of_range", deserializer().parse(encode(999f, "2020-07-16 14:49:00")).errorType);
         assertEquals("bad_timestamp", deserializer().parse(encode(80f, "not-a-timestamp")).errorType);
         assertEquals("corrupt_avro", deserializer().parse(new byte[0]).errorType);
+    }
+
+    @Test
+    void readsTheSiteAndStillReadsRecordsWrittenWithTheOldSchema() throws Exception {
+        SensorRecordDeserializer d = deserializer();
+        ParsedRecord v2 = d.parse(encode(schema(), 88f, "2020-07-16 14:49:00.031", "ward-a"));
+        assertTrue(v2.isValid());
+        assertEquals("ward-a", v2.event.site);
+        assertEquals("default", d.parse(encode(schema(), 88f, "2020-07-16 14:49:00.031", null)).event.site);
+        // A producer that predates the "site" field: same event, default site.
+        ParsedRecord v1 = d.parse(encode(v1(), 88f, "2020-07-16 14:49:00.031", null));
+        assertTrue(v1.isValid(), String.valueOf(v1.errorDetail));
+        assertEquals("default", v1.event.site);
+        assertEquals(1594910940031L, v1.event.eventTimeMs);
+        assertEquals(88f, v1.event.hr, 0.0);
+    }
+
+    @Test
+    void invalidSiteIsADeadLetterAndCorruptBytesStillFailEveryVersion() throws Exception {
+        SensorRecordDeserializer d = deserializer();
+        ParsedRecord bad = d.parse(encode(schema(), 88f, "2020-07-16 14:49:00.031", "Ward A/1"));
+        assertEquals("invalid_site", bad.errorType);
+        assertEquals("6D", bad.nurseId);
+        byte[] v1 = encode(v1(), 88f, "2020-07-16 14:49:00.031", null);
+        assertEquals("corrupt_avro", d.parse(Arrays.copyOf(v1, v1.length - 2)).errorType);
     }
 }

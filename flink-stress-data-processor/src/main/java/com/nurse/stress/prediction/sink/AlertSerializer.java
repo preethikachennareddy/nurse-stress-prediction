@@ -3,6 +3,7 @@ package com.nurse.stress.prediction.sink;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.nurse.stress.prediction.model.Alert;
+import com.nurse.stress.prediction.model.Sites;
 import org.apache.flink.api.common.serialization.SerializationSchema;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -41,6 +42,8 @@ public class AlertSerializer implements KafkaRecordSerializationSchema<Alert> {
 
     @Override
     public ProducerRecord<byte[], byte[]> serialize(Alert a, KafkaSinkContext context, Long timestamp) {
-        return new ProducerRecord<>(topic, a.nurseId.getBytes(StandardCharsets.UTF_8), toJson(a));
+        // Keyed by site/nurse: one nurse's alert events stay in order on one partition.
+        String key = a.site == null ? a.nurseId : Sites.key(a.site, a.nurseId);
+        return new ProducerRecord<>(topic, key.getBytes(StandardCharsets.UTF_8), toJson(a));
     }
 }

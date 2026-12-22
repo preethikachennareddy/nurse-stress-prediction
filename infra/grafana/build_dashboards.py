@@ -24,7 +24,7 @@ def prom(expr, legend="", ref="A"):
     return {"datasource": PROM, "expr": expr, "legendFormat": legend, "refId": ref}
 
 
-def influx(query, alias="$tag_id", ref="A"):
+def influx(query, alias="$tag_id ($tag_site)", ref="A"):
     return {"datasource": INFLUX, "query": query, "rawQuery": True, "resultFormat": "time_series",
             "alias": alias, "refId": ref}
 
@@ -129,40 +129,47 @@ def pipeline_health():
 
 def nurse_stress():
     _id[0] = 0
-    where = "\"id\" =~ /^$nurse$/ AND $timeFilter"
+    where = "\"site\" =~ /^$site$/ AND \"id\" =~ /^$nurse$/ AND $timeFilter"
     level_map = [{"type": "value", "options": {
         "0": {"text": "No stress", "color": "#0aac23", "index": 0},
         "1": {"text": "Moderate", "color": "#fbb315", "index": 1},
         "2": {"text": "High stress", "color": "#ec4647", "index": 2}}}]
+    # Site first: a charge nurse looks at one ward. The nurse list follows the chosen site(s).
+    site_var = {
+        "name": "site", "label": "Site", "type": "query", "datasource": INFLUX,
+        "query": 'SHOW TAG VALUES FROM "stress_predictions" WITH KEY = "site"',
+        "definition": 'SHOW TAG VALUES FROM "stress_predictions" WITH KEY = "site"',
+        "refresh": 2, "multi": True, "includeAll": True, "current": {"text": "All", "value": "$__all"},
+    }
+    nurse_q = 'SHOW TAG VALUES FROM "stress_predictions" WITH KEY = "id" WHERE "site" =~ /^$site$/'
     nurse_var = {
         "name": "nurse", "label": "Nurse", "type": "query", "datasource": INFLUX,
-        "query": 'SHOW TAG VALUES FROM "stress_predictions" WITH KEY = "id"',
-        "definition": 'SHOW TAG VALUES FROM "stress_predictions" WITH KEY = "id"',
+        "query": nurse_q, "definition": nurse_q,
         "refresh": 2, "multi": True, "includeAll": True, "current": {"text": "All", "value": "$__all"},
     }
     p = [
         stat("Latest stress level", influx(
-            f'SELECT last("stress_level") FROM "stress_predictions" WHERE {where} GROUP BY "id"'),
+            f'SELECT last("stress_level") FROM "stress_predictions" WHERE {where} GROUP BY "site", "id"'),
             0, 0, w=12, h=5, ds=INFLUX, mappings=level_map, decimals=0,
             description="Most recent window per nurse. Green / amber / red are paired with a text label."),
         stat("Windows scored", influx(
-            f'SELECT count("stress_level") FROM "stress_predictions" WHERE {where} GROUP BY "id"'),
+            f'SELECT count("stress_level") FROM "stress_predictions" WHERE {where} GROUP BY "site", "id"'),
             12, 0, w=12, h=5, ds=INFLUX),
         ts("Stress level (0 none, 1 moderate, 2 high)", [influx(
             f'SELECT last("stress_level") FROM "stress_predictions" WHERE {where} '
-            'GROUP BY time($__interval), "id" fill(none)')], 0, 5, w=24, ds=INFLUX, step=True, min_=0, max_=2),
+            'GROUP BY time($__interval), "site", "id" fill(none)')], 0, 5, w=24, ds=INFLUX, step=True, min_=0, max_=2),
         ts("P(high stress)", [influx(
             f'SELECT mean("p_2") FROM "stress_predictions" WHERE {where} '
-            'GROUP BY time($__interval), "id" fill(none)')], 0, 13, ds=INFLUX, unit="percentunit", min_=0, max_=1),
+            'GROUP BY time($__interval), "site", "id" fill(none)')], 0, 13, ds=INFLUX, unit="percentunit", min_=0, max_=1),
         ts("Heart rate (window mean)", [influx(
             f'SELECT mean("hr_mean") FROM "stress_predictions" WHERE {where} '
-            'GROUP BY time($__interval), "id" fill(none)')], 12, 13, ds=INFLUX, unit="bpm"),
+            'GROUP BY time($__interval), "site", "id" fill(none)')], 12, 13, ds=INFLUX, unit="bpm"),
         ts("EDA (window mean, µS)", [influx(
             f'SELECT mean("eda_mean") FROM "stress_predictions" WHERE {where} '
-            'GROUP BY time($__interval), "id" fill(none)')], 0, 21, ds=INFLUX),
+            'GROUP BY time($__interval), "site", "id" fill(none)')], 0, 21, ds=INFLUX),
         ts("Skin temperature (window mean)", [influx(
             f'SELECT mean("temp_mean") FROM "stress_predictions" WHERE {where} '
-            'GROUP BY time($__interval), "id" fill(none)')], 12, 21, ds=INFLUX, unit="celsius"),
+            'GROUP BY time($__interval), "site", "id" fill(none)')], 12, 21, ds=INFLUX, unit="celsius"),
 
         ts("Drift: PSI vs training data", [prom("stress_drift_psi", "{{signal}}")], 0, 29,
            thresholds=[{"color": "transparent", "value": None}, {"color": "#fbb315", "value": 0.1},
@@ -179,11 +186,12 @@ def nurse_stress():
     for panel in p:
         panel["gridPos"]["y"] += 6
     alerts = [
-        stat("Open stress alerts", prom("sum(stress_alerts_active) or vector(0)"), 0, 0, w=6, h=6, decimals=0,
+        stat("Open stress alerts", prom('sum(stress_alerts_active{site=~"$site"}) or vector(0)'), 0, 0, w=6, h=6, decimals=0,
              thresholds=[{"color": "#0aac23", "value": None}, {"color": "#ec4647", "value": 1}],
              description="Nurses with an open alert: calibrated P(high stress) stayed above the threshold for "
                          "K consecutive windows (rule chosen on held-out nurses, see reports/model_report.md)."),
-        ts("Open alerts by nurse", [prom("max by (nurse_id) (stress_alerts_active)", "{{nurse_id}}")],
+        ts("Open alerts by nurse", [prom('max by (site, nurse_id) (stress_alerts_active{site=~"$site"})',
+                                         "{{nurse_id}} ({{site}})")],
            6, 0, w=12, h=6, step=True, min_=0, max_=1,
            description="1 while an alert is open. Alerts close after K windows below the lower (hysteresis) "
                        "threshold, or when the nurse's data stops."),
@@ -193,7 +201,7 @@ def nurse_stress():
              description="0 while posts to the webhook fail; alerts then wait in Kafka (stress-alerts) and are "
                          "retried, not dropped."),
     ]
-    return dashboard("nurse-stress", "Nurse stress", alerts + p, templating=[nurse_var], time_from="now-1h")
+    return dashboard("nurse-stress", "Nurse stress", alerts + p, templating=[site_var, nurse_var], time_from="now-1h")
 
 
 if __name__ == "__main__":

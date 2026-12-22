@@ -1,0 +1,9 @@
+apiVersion: v2
+name: nurse-stress
+description: >-
+  Kafka -> Flink -> FastAPI -> InfluxDB stress pipeline on Kubernetes. Flink runs as a
+  FlinkDeployment managed by the Apache Flink Kubernetes Operator (install it first).
+type: application
+version: 0.1.0
+appVersion: "1.0"
+kubeVersion: ">=1.27.0-0"

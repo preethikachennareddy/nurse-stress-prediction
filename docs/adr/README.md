@@ -14,3 +14,4 @@ supersedes the old one, not by editing it.
 | [0006](0006-model-registry-and-hot-reload.md) | MLflow registry, file hand-off to serving, hot reload with a fixed contract | Accepted |
 | [0007](0007-schema-registry-backward.md) | Schema Registry with BACKWARD compatibility; the deserializer never throws | Accepted |
 | [0008](0008-backfill-from-source.md) | Backfill by recomputing affected windows from the source topic, idempotently | Accepted |
+| [0009](0009-flink-kubernetes-operator.md) | Flink on Kubernetes as a FlinkDeployment run by the Flink Kubernetes Operator, with Kubernetes HA | Accepted |

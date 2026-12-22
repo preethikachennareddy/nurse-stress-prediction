@@ -1,0 +1,103 @@
+# One KRaft broker (combined broker + controller). The compose stack uses ZooKeeper; KRaft is
+# one pod fewer and the default from Kafka 4. Clients see the same address: kafka:9092.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  labels: {{- include "ns.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "ns.selector" "kafka" | nindent 4 }}
+  ports:
+    - {name: client, port: 9092}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-headless
+  labels: {{- include "ns.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "ns.selector" "kafka" | nindent 4 }}
+  ports:
+    - {name: client, port: 9092}
+    - {name: controller, port: 9093}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  labels: {{- include "ns.labels" . | nindent 4 }}
+spec:
+  serviceName: kafka-headless
+  replicas: 1
+  selector:
+    matchLabels: {{- include "ns.selector" "kafka" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ns.selector" "kafka" | nindent 8 }}
+    spec:
+      # Service links would set KAFKA_PORT=tcp://..., which the Confluent image reads as a setting.
+      enableServiceLinks: false
+      containers:
+        - name: kafka
+          image: {{ .Values.images.kafka }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - {containerPort: 9092, name: client}
+            - {containerPort: 9093, name: controller}
+          env:
+            - {name: CLUSTER_ID, value: {{ .Values.kafka.clusterId | quote }}}
+            - {name: KAFKA_NODE_ID, value: "1"}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093"}
+            - {name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka:9092"}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093"}
+            - {name: KAFKA_INTER_BROKER_LISTENER_NAME, value: PLAINTEXT}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1"}
+            - {name: KAFKA_AUTO_CREATE_TOPICS_ENABLE, value: "false"}
+            - {name: KAFKA_LOG_DIRS, value: /var/lib/kafka/data/logs}
+            - {name: KAFKA_HEAP_OPTS, value: "-Xms256m -Xmx512m"}
+          readinessProbe:
+            tcpSocket: {port: 9092}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources: {{- toYaml .Values.kafka.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/kafka/data}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: {{ .Values.kafka.storage }}}}
+---
+# Topics, as data/create_topic.sh creates them. Idempotent (--if-not-exists); re-runs on upgrade.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-topics-{{ .Release.Revision }}
+  labels: {{- include "ns.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      containers:
+        - name: create-topics
+          image: {{ .Values.images.kafka }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              until kafka-topics --bootstrap-server {{ include "ns.bootstrap" . }} --list >/dev/null 2>&1; do echo waiting for Kafka; sleep 2; done
+              {{- range .Values.kafka.topics }}
+              kafka-topics --bootstrap-server {{ include "ns.bootstrap" $ }} --create --if-not-exists --topic {{ .name }} --partitions {{ .partitions }} --replication-factor 1 --config retention.ms={{ .retentionMs }}
+              {{- end }}
+              kafka-topics --bootstrap-server {{ include "ns.bootstrap" . }} --list

@@ -1,0 +1,33 @@
+{{- if .Values.producer.enabled }}
+# The CSV replay (data/producer.py), the same settings as the compose csv-producer.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: csv-producer
+  labels: {{- include "ns.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "ns.selector" "csv-producer" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ns.selector" "csv-producer" | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      initContainers: {{- include "ns.waitForTopics" . | nindent 8 }}
+      containers:
+        - name: producer
+          image: {{ .Values.images.producer }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: {{ include "ns.bootstrap" . | quote }}}
+            - {name: TOPIC, value: stress-topic}
+            - {name: REPLAY_SPEED, value: {{ .Values.producer.replaySpeed | quote }}}
+            - {name: SITES, value: {{ .Values.producer.sites | quote }}}
+            - {name: MALFORMED_RATE, value: {{ .Values.producer.malformedRate | quote }}}
+            - {name: LATE_RATE, value: {{ .Values.producer.lateRate | quote }}}
+            - {name: MAX_EVENTS, value: {{ .Values.producer.maxEvents | quote }}}
+            - {name: SCHEMA_REGISTRY_URL, value: {{ include "ns.registry" . | quote }}}
+            - {name: PRODUCER_SCHEMA_VERSIONS, value: {{ .Values.producer.schemaVersions | quote }}}
+          resources: {{- toYaml .Values.producer.resources | nindent 12 }}
+{{- end }}

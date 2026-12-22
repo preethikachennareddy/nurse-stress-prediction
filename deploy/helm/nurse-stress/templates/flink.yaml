@@ -1,0 +1,92 @@
+{{- $f := .Values.flink -}}
+{{- if $f.storage.pvc }}
+# Checkpoints, savepoints and HA metadata (stateDir). ReadWriteOnce is enough on one node;
+# with several nodes use object storage instead (storage.pvc: false, stateDir: s3://...).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: flink-state
+  labels: {{- include "ns.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ $f.storage.size }}}}
+---
+{{- end }}
+# The stream job, run by the Flink Kubernetes Operator (application mode). Same Flink settings as
+# FLINK_PROPERTIES in docker-compose.yml; same environment as the compose jobmanager.
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: stress-job
+  labels: {{- include "ns.labels" . | nindent 4 }}
+spec:
+  image: {{ .Values.images.flink }}
+  imagePullPolicy: {{ .Values.images.pullPolicy }}
+  flinkVersion: {{ $f.flinkVersion }}
+  serviceAccount: flink
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: {{ $f.taskSlots | quote }}
+    parallelism.default: {{ $f.parallelism | quote }}
+    state.backend.type: hashmap
+    state.checkpoints.dir: {{ printf "%s/checkpoints" $f.stateDir | quote }}
+    state.savepoints.dir: {{ printf "%s/savepoints" $f.stateDir | quote }}
+    state.checkpoints.num-retained: "3"
+    execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+    restart-strategy.type: fixed-delay
+    restart-strategy.fixed-delay.attempts: "1000"
+    restart-strategy.fixed-delay.delay: 5 s
+    heartbeat.timeout: "20000"
+    metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+    metrics.reporter.prom.port: "9249"
+    {{- if $f.highAvailability }}
+    high-availability.type: kubernetes
+    high-availability.storageDir: {{ printf "%s/ha" $f.stateDir | quote }}
+    {{- end }}
+  podTemplate:
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 9999   # the flink user's group, so it can write the state volume
+      initContainers: {{- include "ns.waitForTopics" . | nindent 8 }}
+      containers:
+        - name: flink-main-container
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: {{ include "ns.bootstrap" . | quote }}}
+            - {name: PREDICTION_URL, value: {{ include "ns.api" . | quote }}}
+            - name: PREDICTION_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ include "ns.secretName" . }}, key: FLINK_API_KEY}}
+            - {name: INFLUX_URL, value: {{ include "ns.influx" . | quote }}}
+            - {name: INFLUX_DB, value: {{ .Values.influxdb.database | quote }}}
+            - {name: CHECKPOINT_INTERVAL_MS, value: {{ $f.checkpointIntervalMs | quote }}}
+            - {name: PARALLELISM, value: {{ $f.parallelism | quote }}}
+            - {name: SITES_CONFIG, value: /opt/flink/sites/sites.json}
+            - {name: SCHEMA_REGISTRY_URL, value: {{ include "ns.registry" . | quote }}}
+            - {name: ALERT_THRESHOLD_ON, value: {{ $f.alerting.thresholdOn | quote }}}
+            - {name: ALERT_THRESHOLD_OFF, value: {{ $f.alerting.thresholdOff | quote }}}
+            - {name: ALERT_K_ON, value: {{ $f.alerting.kOn | quote }}}
+            - {name: ALERT_K_OFF, value: {{ $f.alerting.kOff | quote }}}
+          ports:
+            - {name: metrics, containerPort: 9249}
+          volumeMounts:
+            - {name: sites, mountPath: /opt/flink/sites, readOnly: true}
+            {{- if $f.storage.pvc }}
+            - {name: state, mountPath: /opt/flink/state}
+            {{- end }}
+      volumes:
+        - name: sites
+          configMap: {name: stress-sites}
+        {{- if $f.storage.pvc }}
+        - name: state
+          persistentVolumeClaim: {claimName: flink-state}
+        {{- end }}
+  jobManager:
+    replicas: 1
+    resource: {memory: {{ $f.jobManager.memory | quote }}, cpu: {{ $f.jobManager.cpu }}}
+  taskManager:
+    resource: {memory: {{ $f.taskManager.memory | quote }}, cpu: {{ $f.taskManager.cpu }}}
+  job:
+    jarURI: local:///opt/flink/usrlib/stress-job.jar
+    entryClass: com.nurse.stress.prediction.StressPredictorJob
+    parallelism: {{ $f.parallelism }}
+    upgradeMode: {{ $f.upgradeMode }}
+    state: running

@@ -1,0 +1,79 @@
+# Defaults for a small single-namespace deployment. values-kind.yaml is what CI installs.
+# Install the Flink Kubernetes Operator first (docs/kubernetes.md).
+
+images:
+  pullPolicy: IfNotPresent
+  # Built from this repository (docker compose build, or the CI kubernetes job).
+  api: nurse-stress-prediction-stress-prediction-service:latest
+  flink: nurse-stress-flink:latest
+  producer: nurse-stress-producer:latest
+  # Same versions as docker-compose.yml.
+  kafka: confluentinc/cp-kafka:7.6.1
+  schemaRegistry: confluentinc/cp-schema-registry:7.6.1
+  influxdb: influxdb:1.8
+
+kafka:
+  # KRaft (no ZooKeeper), one broker. Any base64 UUID; keep it stable across upgrades.
+  clusterId: "q1Sh-9_ISia_zwGINzRvyQ"
+  storage: 2Gi
+  resources: {requests: {cpu: 250m, memory: 768Mi}, limits: {memory: 1Gi}}
+  # Same topics, partitions and retention as data/create_topic.sh (tests/test_helm_chart.py).
+  topics:
+    - {name: stress-topic, partitions: 2, retentionMs: 86400000}
+    - {name: stress-dlq, partitions: 1, retentionMs: 604800000}
+    - {name: stress-late-events, partitions: 1, retentionMs: 604800000}
+    - {name: stress-alerts, partitions: 2, retentionMs: 604800000}
+
+schemaRegistry:
+  resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 512Mi}}
+
+influxdb:
+  database: flink_sink
+  storage: 2Gi
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+
+api:
+  replicas: 1
+  # name:key[:limit per minute]; 0 = unlimited. Set real keys (--set-string or an existing secret).
+  keys: ""
+  existingSecret: ""        # a Secret with keys API_KEYS and FLINK_API_KEY
+  flinkKey: ""              # the key the Flink job sends (must be one of keys)
+  anonymousRead: false
+  rateLimitPerMin: 600
+  modelReloadS: 5
+  resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 768Mi}}
+
+# Per-site settings (mounted into the API and Flink). Either a whole file, verbatim:
+#   --set-file sitesJson=config/sites.json
+# or the "sites" map below (the same as config/sites.json; tests/test_helm_chart.py).
+# Helm merges maps, so to remove a site or a field from an override, use sitesJson.
+sitesJson: ""
+sites:
+  ward-a: {display_name: "Ward A (replay demo)", timezone: "Europe/London"}
+  ward-b: {display_name: "Ward B (replay demo)", timezone: "Europe/London", alerting: {k_on: 4}}
+
+producer:
+  enabled: true             # the CSV replay; turn off when real devices write to stress-topic
+  replaySpeed: "1.0"
+  sites: "ward-a,ward-b"
+  malformedRate: "0.001"
+  lateRate: "0.0005"
+  schemaVersions: "3"
+  maxEvents: "0"
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
+
+flink:
+  flinkVersion: v1_19
+  parallelism: 2
+  taskSlots: 2
+  # savepoint: an upgrade (helm upgrade with a new image) stops with a savepoint and resumes from it.
+  upgradeMode: savepoint
+  checkpointIntervalMs: 10000
+  # Checkpoints, savepoints and HA metadata. file:// works on one node (kind); on a real cluster
+  # use object storage (s3://..., with the flink-s3-fs plugin) and set storage.pvc: false.
+  stateDir: file:///opt/flink/state
+  storage: {pvc: true, size: 2Gi}
+  highAvailability: true    # Kubernetes HA: a restarted JobManager resumes from the last checkpoint
+  jobManager: {memory: 1200m, cpu: 0.5}
+  taskManager: {memory: 1600m, cpu: 0.5}
+  alerting: {thresholdOn: "", thresholdOff: "", kOn: "", kOff: ""}

@@ -5,5 +5,7 @@ COPY data/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY data/replay.py data/producer.py data/schema_registry.py data/register_schemas.py /app/
 COPY schemas /schemas
+# Replay data, so the image runs without a volume (Kubernetes); compose mounts the same file.
+COPY data/workers.csv.zip /data/workers.csv.zip
 ENV PYTHONUNBUFFERED=1
 CMD ["python", "/app/producer.py"]

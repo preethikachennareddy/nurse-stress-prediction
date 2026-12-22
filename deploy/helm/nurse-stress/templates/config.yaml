@@ -1,0 +1,23 @@
+{{- if and (not .Values.api.existingSecret) (not .Values.api.keys) }}
+{{- fail "set api.keys (name:key[:limit],...) and api.flinkKey, or api.existingSecret" }}
+{{- end }}
+{{- if not .Values.api.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: stress-api-keys
+  labels: {{- include "ns.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  API_KEYS: {{ .Values.api.keys | quote }}
+  FLINK_API_KEY: {{ required "api.flinkKey is required (one of the keys in api.keys)" .Values.api.flinkKey | quote }}
+---
+{{- end }}
+# Per-site settings, the format of config/sites.json; read by the API and at Flink job start.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stress-sites
+  labels: {{- include "ns.labels" . | nindent 4 }}
+data:
+  sites.json: {{ .Values.sitesJson | default (dict "sites" .Values.sites | toJson) | quote }}

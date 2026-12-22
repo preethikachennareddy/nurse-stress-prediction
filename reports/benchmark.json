@@ -1,0 +1,824 @@
+{
+  "readme_run": "after: fastavro + librdkafka producer",
+  "runs": {
+    "before: kafka-python + avro producer": {
+      "started_at": "2026-12-22T05:39:11+00:00",
+      "machine": {
+        "platform": "Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39",
+        "cpus": 4,
+        "source": {
+          "kind": "local"
+        },
+        "mem_gb": 15.7,
+        "cpu_model": "Intel(R) Xeon(R) Processor @ 2.10GHz"
+      },
+      "warmup_seconds": 60,
+      "measure_seconds": 120,
+      "note": "Producer: avro (reference library) + kafka-python, as in the parent commit.",
+      "configs": [
+        {
+          "load_multiplier": 1,
+          "parallelism": 2,
+          "virtual_nurses": 2,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 64,
+          "kafka_events_per_s": 64.0,
+          "flink_events_per_s": 64.0,
+          "windows_per_s": 0.07,
+          "api_requests_per_s": 0.06,
+          "api_model_ms_mean": 0.902,
+          "e2e_latency_p50_ms": 5177.0,
+          "e2e_latency_p95_ms": 5243.0,
+          "latency_windows": 8,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 8.2,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 2.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.2,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 4.1
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 7.7,
+            "grafana": 0.2,
+            "influxdb": 2.4,
+            "jobmanager": 1.5,
+            "kafka": 37.6,
+            "kafka-exporter": 1.0,
+            "kafka-ui": 0.1,
+            "notifier": 0.3,
+            "prometheus": 0.3,
+            "stress-prediction-service": 2.9,
+            "taskmanager": 6.6,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "fe38e0e557dae263317043c207b45770"
+        },
+        {
+          "load_multiplier": 10,
+          "parallelism": 2,
+          "virtual_nurses": 20,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 640,
+          "kafka_events_per_s": 640.0,
+          "flink_events_per_s": 640.0,
+          "windows_per_s": 0.64,
+          "api_requests_per_s": 0.67,
+          "api_model_ms_mean": 1.561,
+          "e2e_latency_p50_ms": 5200.0,
+          "e2e_latency_p95_ms": 5293.0,
+          "latency_windows": 80,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 8.3,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 2.3,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.2,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 4.2
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 16.1,
+            "grafana": 0.1,
+            "influxdb": 0.1,
+            "jobmanager": 1.7,
+            "kafka": 54.6,
+            "kafka-exporter": 0.3,
+            "kafka-ui": 1.0,
+            "notifier": 0.5,
+            "prometheus": 0.2,
+            "stress-prediction-service": 0.2,
+            "taskmanager": 7.2,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.3
+          },
+          "job_id": "58ed0f2d0eaf741f02860379c12b56cd"
+        },
+        {
+          "load_multiplier": 50,
+          "parallelism": 2,
+          "virtual_nurses": 100,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 3200,
+          "kafka_events_per_s": 3200.0,
+          "flink_events_per_s": 3200.0,
+          "windows_per_s": 3.33,
+          "api_requests_per_s": 3.2,
+          "api_model_ms_mean": 1.674,
+          "e2e_latency_p50_ms": 5372.0,
+          "e2e_latency_p95_ms": 5488.0,
+          "latency_windows": 400,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 12.6,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 3.3,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.8,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 8.8
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 47.7,
+            "grafana": 0.4,
+            "influxdb": 3.6,
+            "jobmanager": 2.2,
+            "kafka": 37.8,
+            "kafka-exporter": 0.8,
+            "kafka-ui": 1.0,
+            "notifier": 0.5,
+            "prometheus": 0.2,
+            "stress-prediction-service": 0.3,
+            "taskmanager": 11.7,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "119b173324c793882143f7cc2315f8e5"
+        },
+        {
+          "load_multiplier": 100,
+          "parallelism": 2,
+          "virtual_nurses": 200,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 6400,
+          "kafka_events_per_s": 6399.8,
+          "flink_events_per_s": 6399.4,
+          "windows_per_s": 6.67,
+          "api_requests_per_s": 6.67,
+          "api_model_ms_mean": 1.539,
+          "e2e_latency_p50_ms": 5419.0,
+          "e2e_latency_p95_ms": 5625.0,
+          "latency_windows": 800,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 21.4,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 2.9,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.4,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 13.2
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 82.9,
+            "grafana": 0.6,
+            "influxdb": 4.0,
+            "jobmanager": 2.2,
+            "kafka": 45.7,
+            "kafka-exporter": 0.0,
+            "kafka-ui": 0.4,
+            "notifier": 0.6,
+            "prometheus": 0.0,
+            "stress-prediction-service": 0.4,
+            "taskmanager": 12.1,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "55fa880b86337f38c5d23d4209ded99f"
+        },
+        {
+          "load_multiplier": 100,
+          "parallelism": 1,
+          "virtual_nurses": 200,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 6400,
+          "kafka_events_per_s": 6400.0,
+          "flink_events_per_s": 6399.3,
+          "windows_per_s": 6.4,
+          "api_requests_per_s": 6.4,
+          "api_model_ms_mean": 2.135,
+          "e2e_latency_p50_ms": 5405.0,
+          "e2e_latency_p95_ms": 5529.0,
+          "latency_windows": 800,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 24.2,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 2.1,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.1,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 19.7
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 71.5,
+            "grafana": 0.2,
+            "influxdb": 0.2,
+            "jobmanager": 1.9,
+            "kafka": 26.0,
+            "kafka-exporter": 0.0,
+            "kafka-ui": 0.5,
+            "notifier": 0.8,
+            "prometheus": 0.3,
+            "stress-prediction-service": 0.2,
+            "taskmanager": 9.7,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "52a12a81ceaa91ac8755c6e0969d0957"
+        },
+        {
+          "load_multiplier": 100,
+          "parallelism": 4,
+          "virtual_nurses": 200,
+          "window_seconds": 30,
+          "measure_seconds": 126,
+          "offered_events_per_s": 6400,
+          "kafka_events_per_s": 6399.8,
+          "flink_events_per_s": 6400.3,
+          "windows_per_s": 6.67,
+          "api_requests_per_s": 6.4,
+          "api_model_ms_mean": 1.165,
+          "e2e_latency_p50_ms": 5356.0,
+          "e2e_latency_p95_ms": 5553.0,
+          "latency_windows": 800,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 17.6,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 5.9,
+            "dead letter sink: Writer    dead letter sink: Committer": 4.2,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 14.6
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 81.6,
+            "grafana": 0.4,
+            "influxdb": 3.2,
+            "jobmanager": 1.4,
+            "kafka": 45.5,
+            "kafka-exporter": 0.2,
+            "kafka-ui": 0.1,
+            "notifier": 0.3,
+            "prometheus": 0.2,
+            "stress-prediction-service": 0.7,
+            "taskmanager": 13.4,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.3
+          },
+          "job_id": "095ae68b125174a5387cfeb4b5960106"
+        },
+        {
+          "load_multiplier": 200,
+          "parallelism": 2,
+          "virtual_nurses": 400,
+          "window_seconds": 30,
+          "measure_seconds": 128,
+          "offered_events_per_s": 12800,
+          "kafka_events_per_s": 7045.5,
+          "flink_events_per_s": 7050.0,
+          "windows_per_s": 6.67,
+          "api_requests_per_s": 6.67,
+          "api_model_ms_mean": 1.944,
+          "e2e_latency_p50_ms": 9555.0,
+          "e2e_latency_p95_ms": 9878.0,
+          "latency_windows": 400,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 25.8,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 3.7,
+            "dead letter sink: Writer    dead letter sink: Committer": 4.1,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 21.6
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 97.6,
+            "grafana": 0.4,
+            "influxdb": 0.1,
+            "jobmanager": 2.7,
+            "kafka": 65.0,
+            "kafka-exporter": 0.0,
+            "kafka-ui": 0.7,
+            "notifier": 0.4,
+            "prometheus": 0.4,
+            "stress-prediction-service": 0.1,
+            "taskmanager": 13.7,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "e0082ec3cf97e74d56cbd3de852dd0d0"
+        }
+      ]
+    },
+    "after: fastavro + librdkafka producer": {
+      "started_at": "2026-12-22T06:18:26+00:00",
+      "machine": {
+        "platform": "Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39",
+        "cpus": 4,
+        "source": {
+          "kind": "local"
+        },
+        "mem_gb": 15.7,
+        "cpu_model": "Intel(R) Xeon(R) Processor @ 2.10GHz"
+      },
+      "warmup_seconds": 60,
+      "measure_seconds": 120,
+      "note": "Producer: fastavro + confluent-kafka (murmur2 partitioner).",
+      "configs": [
+        {
+          "load_multiplier": 1,
+          "parallelism": 2,
+          "virtual_nurses": 2,
+          "window_seconds": 30,
+          "measure_seconds": 128,
+          "offered_events_per_s": 64,
+          "kafka_events_per_s": 64.0,
+          "flink_events_per_s": 64.0,
+          "windows_per_s": 0.07,
+          "api_requests_per_s": 0.06,
+          "api_model_ms_mean": 2.017,
+          "e2e_latency_p50_ms": 5171.0,
+          "e2e_latency_p95_ms": 5252.0,
+          "latency_windows": 8,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 9.2,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 3.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.4,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 4.6
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 3.1,
+            "grafana": 0.1,
+            "influxdb": 0.1,
+            "jobmanager": 2.8,
+            "kafka": 14.9,
+            "kafka-exporter": 1.1,
+            "kafka-ui": 0.1,
+            "notifier": 0.5,
+            "prometheus": 0.1,
+            "stress-prediction-service": 0.2,
+            "taskmanager": 13.9,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "578214c56f7699e22ee7195ea95e2c2a"
+        },
+        {
+          "load_multiplier": 10,
+          "parallelism": 2,
+          "virtual_nurses": 20,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 640,
+          "kafka_events_per_s": 640.0,
+          "flink_events_per_s": 640.0,
+          "windows_per_s": 0.64,
+          "api_requests_per_s": 0.67,
+          "api_model_ms_mean": 2.018,
+          "e2e_latency_p50_ms": 5293.0,
+          "e2e_latency_p95_ms": 5346.0,
+          "latency_windows": 80,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 9.1,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 3.4,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.3,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 4.8
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 4.6,
+            "grafana": 0.4,
+            "influxdb": 4.0,
+            "jobmanager": 3.6,
+            "kafka": 32.8,
+            "kafka-exporter": 1.2,
+            "kafka-ui": 0.1,
+            "notifier": 0.5,
+            "prometheus": 0.5,
+            "stress-prediction-service": 0.2,
+            "taskmanager": 16.3,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.1
+          },
+          "job_id": "40364062a6b8799950cb33ddc4b257ab"
+        },
+        {
+          "load_multiplier": 50,
+          "parallelism": 2,
+          "virtual_nurses": 100,
+          "window_seconds": 30,
+          "measure_seconds": 128,
+          "offered_events_per_s": 3200,
+          "kafka_events_per_s": 3200.0,
+          "flink_events_per_s": 3199.6,
+          "windows_per_s": 3.2,
+          "api_requests_per_s": 3.2,
+          "api_model_ms_mean": 1.809,
+          "e2e_latency_p50_ms": 5376.0,
+          "e2e_latency_p95_ms": 5581.0,
+          "latency_windows": 400,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 15.6,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 2.8,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.7,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 8.8
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.0,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 10.2,
+            "grafana": 0.1,
+            "influxdb": 0.1,
+            "jobmanager": 3.4,
+            "kafka": 30.6,
+            "kafka-exporter": 1.1,
+            "kafka-ui": 0.1,
+            "notifier": 0.4,
+            "prometheus": 0.2,
+            "stress-prediction-service": 1.3,
+            "taskmanager": 13.3,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.3
+          },
+          "job_id": "c88192704b76949713b3e7266fe31035"
+        },
+        {
+          "load_multiplier": 100,
+          "parallelism": 2,
+          "virtual_nurses": 200,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 6400,
+          "kafka_events_per_s": 6400.0,
+          "flink_events_per_s": 6400.0,
+          "windows_per_s": 6.4,
+          "api_requests_per_s": 6.4,
+          "api_model_ms_mean": 2.058,
+          "e2e_latency_p50_ms": 5430.0,
+          "e2e_latency_p95_ms": 5627.0,
+          "latency_windows": 800,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 18.3,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 3.1,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.7,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 13.0
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.2,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 16.2,
+            "grafana": 0.1,
+            "influxdb": 0.3,
+            "jobmanager": 5.7,
+            "kafka": 39.1,
+            "kafka-exporter": 0.0,
+            "kafka-ui": 1.0,
+            "notifier": 0.4,
+            "prometheus": 0.5,
+            "stress-prediction-service": 0.4,
+            "taskmanager": 15.4,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "6bc9ee803a95b9a4a2807800eac4bf95"
+        },
+        {
+          "load_multiplier": 100,
+          "parallelism": 1,
+          "virtual_nurses": 200,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 6400,
+          "kafka_events_per_s": 6400.0,
+          "flink_events_per_s": 6400.0,
+          "windows_per_s": 6.67,
+          "api_requests_per_s": 6.4,
+          "api_model_ms_mean": 2.414,
+          "e2e_latency_p50_ms": 5335.0,
+          "e2e_latency_p95_ms": 5484.0,
+          "latency_windows": 800,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 31.4,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 2.3,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.8,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 21.0
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.4,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 16.7,
+            "grafana": 0.1,
+            "influxdb": 0.4,
+            "jobmanager": 2.3,
+            "kafka": 50.5,
+            "kafka-exporter": 0.0,
+            "kafka-ui": 0.1,
+            "notifier": 0.6,
+            "prometheus": 0.4,
+            "stress-prediction-service": 4.8,
+            "taskmanager": 20.2,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "70bc559394f0dc4d451d6d181bd81e2d"
+        },
+        {
+          "load_multiplier": 100,
+          "parallelism": 4,
+          "virtual_nurses": 200,
+          "window_seconds": 30,
+          "measure_seconds": 128,
+          "offered_events_per_s": 6400,
+          "kafka_events_per_s": 6400.0,
+          "flink_events_per_s": 6399.1,
+          "windows_per_s": 6.67,
+          "api_requests_per_s": 6.4,
+          "api_model_ms_mean": 2.056,
+          "e2e_latency_p50_ms": 5542.0,
+          "e2e_latency_p95_ms": 5757.0,
+          "latency_windows": 800,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 14.2,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 6.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 4.3,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 14.0
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.1,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 19.3,
+            "grafana": 0.6,
+            "influxdb": 1.9,
+            "jobmanager": 3.5,
+            "kafka": 57.5,
+            "kafka-exporter": 0.2,
+            "kafka-ui": 0.5,
+            "notifier": 0.7,
+            "prometheus": 0.5,
+            "stress-prediction-service": 4.6,
+            "taskmanager": 28.4,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "e3b3595175129b242cb019a07bbe5f3a"
+        },
+        {
+          "load_multiplier": 200,
+          "parallelism": 2,
+          "virtual_nurses": 400,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 12800,
+          "kafka_events_per_s": 12800.0,
+          "flink_events_per_s": 12800.3,
+          "windows_per_s": 13.33,
+          "api_requests_per_s": 13.33,
+          "api_model_ms_mean": 2.161,
+          "e2e_latency_p50_ms": 5563.0,
+          "e2e_latency_p95_ms": 5825.0,
+          "latency_windows": 1600,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 28.6,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 2.8,
+            "dead letter sink: Writer    dead letter sink: Committer": 3.1,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 25.2
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 0.8,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 28.8,
+            "grafana": 0.6,
+            "influxdb": 3.4,
+            "jobmanager": 3.8,
+            "kafka": 37.5,
+            "kafka-exporter": 0.0,
+            "kafka-ui": 1.0,
+            "notifier": 0.5,
+            "prometheus": 0.2,
+            "stress-prediction-service": 0.2,
+            "taskmanager": 15.3,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "68f9e87efc575c5061003cdcdea93823"
+        },
+        {
+          "load_multiplier": 400,
+          "parallelism": 2,
+          "virtual_nurses": 800,
+          "window_seconds": 30,
+          "measure_seconds": 127,
+          "offered_events_per_s": 25600,
+          "kafka_events_per_s": 25600.0,
+          "flink_events_per_s": 25600.0,
+          "windows_per_s": 25.6,
+          "api_requests_per_s": 26.67,
+          "api_model_ms_mean": 3.008,
+          "e2e_latency_p50_ms": 5903.0,
+          "e2e_latency_p95_ms": 6483.0,
+          "latency_windows": 3200,
+          "lag_records_max": 5885.0,
+          "lag_records_first_last": [
+            5885.0,
+            2328.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 51.5,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 4.4,
+            "dead letter sink: Writer    dead letter sink: Committer": 4.7,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 68.7
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 26.1,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 55.2,
+            "grafana": 0.1,
+            "influxdb": 0.1,
+            "jobmanager": 3.6,
+            "kafka": 20.1,
+            "kafka-exporter": 0.0,
+            "kafka-ui": 0.1,
+            "notifier": 0.2,
+            "prometheus": 0.5,
+            "stress-prediction-service": 0.5,
+            "taskmanager": 31.8,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "7f12a29271943b468a974842688f475a"
+        },
+        {
+          "load_multiplier": 400,
+          "parallelism": 4,
+          "virtual_nurses": 800,
+          "window_seconds": 30,
+          "measure_seconds": 128,
+          "offered_events_per_s": 25600,
+          "kafka_events_per_s": 25600.0,
+          "flink_events_per_s": 25596.7,
+          "windows_per_s": 26.67,
+          "api_requests_per_s": 25.6,
+          "api_model_ms_mean": 2.645,
+          "e2e_latency_p50_ms": 5940.0,
+          "e2e_latency_p95_ms": 6508.0,
+          "latency_windows": 3200,
+          "lag_records_max": 0.0,
+          "lag_records_first_last": [
+            0.0,
+            0.0
+          ],
+          "busy_ms_per_s": {
+            "Source: kafka sensor events    validate": 37.7,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 8.6,
+            "dead letter sink: Writer    dead letter sink: Committer": 5.1,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 57.6
+          },
+          "backpressured_ms_per_s": {
+            "Source: kafka sensor events    validate": 1.5,
+            "alerts    alerts sink: Writer    alerts sink: Committer": 0.0,
+            "dead letter sink: Writer    dead letter sink: Committer": 0.0,
+            "window features     late events  predict    route predictions    Sink: influxdb sink": 0.0
+          },
+          "cpu_percent": {
+            "csv-producer": 61.8,
+            "grafana": 0.4,
+            "influxdb": 0.2,
+            "jobmanager": 6.2,
+            "kafka": 91.6,
+            "kafka-exporter": 0.2,
+            "kafka-ui": 0.3,
+            "notifier": 0.5,
+            "prometheus": 0.2,
+            "stress-prediction-service": 0.8,
+            "taskmanager": 34.2,
+            "webhook-mock": 0.0,
+            "zookeeper": 0.2
+          },
+          "job_id": "4e71da07dcfd3b8bcdfd4f345eb3ccff"
+        }
+      ]
+    }
+  },
+  "analysis": "\n**The first bottleneck was the load generator, not the pipeline.** In the *before* run the\nreplay producer (one Python process) used 83% of a core at 100\u00d7 and 98% at 200\u00d7. At 200\u00d7\nit got only 7,046 of the offered 12,800 events/s into Kafka. Flink processed everything it\nwas given at every load (consumer lag 0). Its busiest task was at most 26 ms busy per\nsecond (2.6%), and the model API used under 3% of a core. A batch scoring endpoint would\nnot have changed any of these numbers, so it was not added. The API serves one request\nper window (about 26 per second at 400\u00d7) at 0.9\u20133.0 ms mean model time.\n\nProfiling one event in the producer (`data/replay.py`, `data/producer.py`, on this machine):\nAvro encoding with the reference `avro` library took 52 \u00b5s, and kafka-python's `send()`\ntook 28 \u00b5s. fastavro writes the same bytes in 6.4 \u00b5s (tested against the reference\nlibrary), and confluent-kafka (librdkafka) sends in 4.0 \u00b5s. With both, producer CPU at 100\u00d7\nfell from 83% to 16%, and the stack kept up with 400\u00d7 (800 virtual nurses, 25,600\nevents/s).\n\nThe producer uses librdkafka's `murmur2_random` partitioner, the same key hashing as\nkafka-python and the Java clients. librdkafka's default (crc32) put both replay nurses on\none partition; the other partition idled and held the watermark back until the 30 s\nidleness timeout. The integration test now fails if any input partition gets no data.\n\n**Where the pipeline is now.** At 400\u00d7 with parallelism 2, the Flink window \u2192 predict \u2192\nsink chain is the busiest task: about 69 ms busy per second per subtask. It back-pressures\nthe source (26 ms/s), which leaves a consumer lag of 2\u20136 thousand records, a fraction of a\nsecond of data. At parallelism 4 that lag is gone. On this 4-CPU machine, the next limit\nis CPU shared by Kafka, Flink and the producer in one box, not any single component.\n\n**Latency at real time is about 5.3 s**, against 1.5 s in CI's 4\u00d7 replay. Most of it is\nthe watermark's 5 s out-of-orderness bound, which is event time: at real-time replay it\ncosts 5 s of wall time, at 4\u00d7 it costs 1.25 s. It rises to 6.5 s at 400\u00d7.\n\nCaveats:\n- One machine (4 CPUs), shared by every container including the load generator.\n- One run per config, with a 60 s warm-up and about 2 minutes measured.\n- The producer images were built on `python:3.11` instead of `python:3.11-slim` in this\n  sandbox (Python 3.11.18 in both runs).\n"
+}

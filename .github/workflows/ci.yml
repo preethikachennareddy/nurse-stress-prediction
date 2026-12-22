@@ -11,6 +11,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint and types (ruff, mypy --strict, Spotless, pre-commit hygiene)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Install
+        run: pip install -r api/requirements.txt -r data/requirements.txt -r requirements-dev.txt
+      - name: ruff
+        run: ruff check .
+      - name: mypy --strict
+        run: mypy
+      - name: Spotless (Java)
+        working-directory: flink-stress-data-processor
+        run: mvn -B -ntp -q spotless:check
+      - name: pre-commit (every hook, every file)
+        run: pre-commit run --all-files --show-diff-on-failure
+
   python:
     name: Python tests (features, API, drift, producer, training)
     runs-on: ubuntu-latest
@@ -23,9 +49,11 @@ jobs:
       - name: Install
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -r api/requirements.txt -r ml_model/requirements.txt -r data/requirements.txt -r scripts/requirements.txt pytest
-      - name: Tests
-        run: pytest -q tests
+          pip install -r api/requirements.txt -r ml_model/requirements.txt -r data/requirements.txt -r scripts/requirements.txt -r requirements-dev.txt
+      - name: Tests (with coverage; fails under 75% of lines)
+        run: pytest -q --cov --cov-report=term --cov-report=json:coverage.json --cov-fail-under=75 tests
+      - name: Coverage summary (copied into reports/coverage.json from one CI run)
+        run: python scripts/coverage_summary.py --python coverage.json --print
       - name: README results block matches reports/
         run: python scripts/update_readme_results.py --check
       - name: Grafana dashboards are generated from code
@@ -43,9 +71,11 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: maven
-      - name: mvn verify
+      - name: mvn verify (tests, JaCoCo, Spotless)
         working-directory: flink-stress-data-processor
         run: mvn -B -ntp verify
+      - name: Coverage summary (copied into reports/coverage.json from one CI run)
+        run: python3 scripts/coverage_summary.py --java flink-stress-data-processor/target/site/jacoco/jacoco.csv --print
 
   deploy:
     name: Deploy config (terraform validate, public compose override)
@@ -62,7 +92,7 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
       - name: Public override merges with the stack
-        run: GRAFANA_ADMIN_PASSWORD=ci docker compose -f docker-compose.yml -f deploy/docker-compose.public.yml config -q
+        run: GRAFANA_ADMIN_PASSWORD=ci API_KEYS=flink:ci:0,ops:ci2 FLINK_API_KEY=ci docker compose -f docker-compose.yml -f deploy/docker-compose.public.yml config -q
 
   integration:
     name: End-to-end (docker compose) + checkpoint recovery

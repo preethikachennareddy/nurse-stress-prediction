@@ -102,7 +102,7 @@ public final class StressPipeline {
         DataStream<Prediction> scored = AsyncDataStream.unorderedWait(
                         windows,
                         new PredictionAsyncFunction(cfg.predictionUrl, cfg.predictionAttempts,
-                                cfg.predictionRequestTimeoutMs, 500),
+                                cfg.predictionRequestTimeoutMs, 500).withApiKey(cfg.predictionApiKey),
                         cfg.asyncTimeoutMs, TimeUnit.MILLISECONDS, cfg.asyncCapacity)
                 .name("predict").uid("predict");
 

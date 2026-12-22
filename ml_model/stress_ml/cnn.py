@@ -40,8 +40,8 @@ def _model(in_channels: int, n_classes: int):
 
 
 class CNNClassifier:
-    def __init__(self, cfg: CNNConfig = CNNConfig()):
-        self.cfg = cfg
+    def __init__(self, cfg: CNNConfig | None = None):
+        self.cfg = cfg if cfg is not None else CNNConfig()
 
     def fit(self, x: np.ndarray, y: np.ndarray) -> "CNNClassifier":
         import torch

@@ -2,10 +2,20 @@ import os
 import random
 from datetime import datetime, timezone
 
+import avro.errors
 import pytest
 
-from replay import (MALFORMED_KINDS, SAMPLE_INTERVAL_S, decode_avro, encode_avro, events_from_rows,
-                    format_ts, load_schema, make_malformed, site_for)
+from replay import (
+    MALFORMED_KINDS,
+    SAMPLE_INTERVAL_S,
+    decode_avro,
+    encode_avro,
+    events_from_rows,
+    format_ts,
+    load_schema,
+    make_malformed,
+    site_for,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = load_schema(os.path.join(ROOT, "schemas", "sensor_event.avsc"))
@@ -43,7 +53,7 @@ def test_malformed_messages_are_actually_invalid(kind):
            "datetime": "2020-07-16 14:49:00.031"}
     payload = make_malformed(rec, SCHEMA, kind, random.Random(0))
     if kind == "corrupt_bytes":
-        with pytest.raises(Exception):
+        with pytest.raises(avro.errors.AvroException):  # truncated: the reader runs out of bytes
             decode_avro(payload, SCHEMA)
         return
     d = decode_avro(payload, SCHEMA)

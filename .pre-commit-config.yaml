@@ -1,0 +1,45 @@
+# `make install` sets this up; `pre-commit run --all-files` runs every hook once.
+# The tools come from requirements-dev.txt (language: system), so hooks and CI use the same versions.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: detect-private-key
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: python -m ruff check --fix
+        language: system
+        types: [python]
+        exclude: ^streamlit_dashboard\.py$
+      - id: mypy
+        name: mypy --strict (api, schema registry client)
+        entry: python -m mypy
+        language: system
+        pass_filenames: false
+        files: ^(api/app/|data/schema_registry\.py)
+      - id: spotless
+        name: spotless (Java)
+        entry: bash -c 'cd flink-stress-data-processor && mvn -B -ntp -q spotless:check'
+        language: system
+        pass_filenames: false
+        files: \.java$
+      - id: readme-results
+        name: README results block is up to date
+        entry: python scripts/update_readme_results.py --check
+        language: system
+        pass_filenames: false
+        files: ^(README\.md|reports/.*\.json|scripts/update_readme_results\.py)$
+      - id: grafana-dashboards
+        name: Grafana dashboards match build_dashboards.py
+        entry: bash -c 'python infra/grafana/build_dashboards.py >/dev/null && git diff --exit-code -- infra/grafana/dashboards'
+        language: system
+        pass_filenames: false
+        files: ^infra/grafana/

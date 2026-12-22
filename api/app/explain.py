@@ -11,7 +11,7 @@ about what the model reacts to, not a clinical finding.
 from __future__ import annotations
 
 import bisect
-from typing import Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import numpy as np
 
@@ -44,7 +44,7 @@ def format_value(name: str, value: float) -> str:
     return f"{value:.{digits}f}{(' ' + unit) if unit else ''}"
 
 
-def percentile_band(reference: Optional[dict], name: str, value: float) -> Optional[str]:
+def percentile_band(reference: Optional[Dict[str, Any]], name: str, value: float) -> Optional[str]:
     """Where the value falls among training windows, from the decile edges stored for drift
     monitoring (metadata.json "reference"). None for features without a stored reference."""
     edges = (((reference or {}).get("features") or {}).get(name) or {}).get("edges")
@@ -62,16 +62,16 @@ def percentile_band(reference: Optional[dict], name: str, value: float) -> Optio
 
 
 def explain(model: StressModel, features: Mapping[str, float], top: int = 3,
-            target_class: Optional[int] = None) -> Dict:
+            target_class: Optional[int] = None) -> Dict[str, Any]:
     x = model.vectorize(features)
     probs = model.predict_proba(features)
-    predicted = max(probs, key=probs.get)
+    predicted = max(probs, key=lambda k: probs[k])
     cls = predicted if target_class is None else int(target_class)
     n_feat = len(model.feature_names)
     contrib = np.asarray(model.booster.predict(x, pred_contrib=True)).reshape(-1, n_feat + 1)
     row = contrib[cls]
     order = sorted(range(n_feat), key=lambda i: -abs(row[i]))[:top]
-    reasons: List[Dict] = []
+    reasons: List[Dict[str, Any]] = []
     for i in order:
         name = model.feature_names[i]
         value = float(x[0, i])

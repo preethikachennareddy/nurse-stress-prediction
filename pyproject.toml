@@ -1,0 +1,46 @@
+# Tool configuration only (the services are not packaged). `make lint` runs these.
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+# Kept as the user wrote it (the hosted Streamlit demo).
+extend-exclude = ["streamlit_dashboard.py", "flink-stress-data-processor/target"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import order, and bugbear (likely bugs).
+select = ["E", "F", "W", "I", "B"]
+# Line length is left to review: no repo-wide formatter (it would bury real changes), and
+# the long lines are string literals (report tables, Grafana descriptions).
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["api", "stress_ml", "replay", "producer", "schema_registry", "register_schemas", "common"]
+
+[tool.mypy]
+# Strict on the service code: the API and the shared registry client / wire format.
+files = ["api/app", "data/schema_registry.py"]
+strict = true
+python_version = "3.11"
+warn_unreachable = true
+pretty = true
+
+[[tool.mypy.overrides]]
+module = ["lightgbm", "lightgbm.*", "prometheus_client", "avro", "avro.*", "shap"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# Unit-test coverage (pytest). The end-to-end scripts run against the live stack in the
+# e2e CI job instead, so they are not counted here.
+[tool.coverage.run]
+source = ["api/app", "data", "ml_model/stress_ml", "notifier", "scripts", "infra/grafana"]
+omit = [
+    "*/__init__.py",
+    "scripts/integration_test.py", "scripts/checkpoint_recovery_test.py", "scripts/model_lifecycle_test.py",
+    "scripts/schema_evolution_test.py", "scripts/runbook_drills.py", "scripts/demo/*",
+    "notifier/mock_webhook.py",
+]
+
+[tool.coverage.report]
+skip_empty = true

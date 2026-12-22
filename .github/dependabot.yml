@@ -1,0 +1,33 @@
+# Weekly dependency PRs, grouped per ecosystem so they stay reviewable. The root
+# requirements.txt (hosted Streamlit demo) is deliberately not listed, so requirements-dev.txt
+# (same folder) is updated by hand.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: ["/api", "/data", "/ml_model", "/notifier", "/scripts", "/dask-fallback"]
+    schedule: {interval: weekly}
+    groups:
+      python: {patterns: ["*"]}
+    open-pull-requests-limit: 5
+  - package-ecosystem: maven
+    directory: /flink-stress-data-processor
+    schedule: {interval: weekly}
+    groups:
+      maven: {patterns: ["*"]}
+    ignore:
+      # Flink major/minor upgrades change state compatibility: done by hand (ADR 0001).
+      - dependency-name: "org.apache.flink:*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: docker
+    directories: ["/api", "/data", "/notifier", "/flink-stress-data-processor", "/dask-fallback"]
+    schedule: {interval: weekly}
+    groups:
+      docker: {patterns: ["*"]}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      actions: {patterns: ["*"]}
+  - package-ecosystem: terraform
+    directory: /deploy/terraform
+    schedule: {interval: monthly}

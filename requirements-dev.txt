@@ -1,0 +1,7 @@
+# Lint, type check and coverage tools (CI and `make install`). The services keep their own
+# requirements files; the root requirements.txt is for the hosted Streamlit demo.
+ruff==0.17.8
+mypy==2.5.0
+pytest==9.1.1
+pytest-cov==7.1.0
+pre-commit==4.7.0

@@ -281,7 +281,7 @@ def run(args) -> dict:
     sample = x.sample(min(5000, len(x)), random_state=args.seed)
     contrib = booster.predict(sample, pred_contrib=True).reshape(len(sample), 3, len(FEATURE_NAMES) + 1)
     shap_abs = np.abs(contrib[:, :, :-1]).sum(axis=1).mean(axis=0)
-    results["importance"]["shap_mean_abs"] = {f: float(v) for f, v in zip(FEATURE_NAMES, shap_abs)}
+    results["importance"]["shap_mean_abs"] = {f: float(v) for f, v in zip(FEATURE_NAMES, shap_abs, strict=True)}
 
     model_txt = os.path.join(args.out, "model.txt")
     booster.save_model(model_txt)

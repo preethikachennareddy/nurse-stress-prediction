@@ -13,3 +13,9 @@ output "grafana_admin_password" {
   value       = random_password.grafana_admin.result
   sensitive   = true
 }
+
+output "api_key_ops" {
+  description = "Prediction API key for operators (X-API-Key): terraform output -raw api_key_ops"
+  value       = random_password.api_key_ops.result
+  sensitive   = true
+}

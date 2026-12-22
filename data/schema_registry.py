@@ -13,7 +13,9 @@ import os
 import struct
 import urllib.error
 import urllib.request
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+Json = Dict[str, Any]
 
 MAGIC = 0
 SUBJECT = "stress-topic-value"
@@ -37,7 +39,7 @@ def schema_text(version: int, schemas_dir: str) -> str:
 
 
 class RegistryError(Exception):
-    def __init__(self, status: int, body: dict):
+    def __init__(self, status: int, body: Json):
         super().__init__(f"HTTP {status}: {body}")
         self.status = status
         self.body = body
@@ -49,7 +51,7 @@ class SchemaRegistry:
         self.timeout = timeout
         self._by_id: Dict[int, str] = {}
 
-    def _req(self, method: str, path: str, body: Optional[dict] = None):
+    def _req(self, method: str, path: str, body: Optional[Json] = None) -> Any:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.url + path, data=data, method=method,
                                      headers={"Content-Type": CONTENT_TYPE, "Accept": CONTENT_TYPE})
@@ -67,7 +69,7 @@ class SchemaRegistry:
         self._req("PUT", f"/config/{subject}", {"compatibility": level})
 
     def compatibility(self, subject: str) -> str:
-        return self._req("GET", f"/config/{subject}")["compatibilityLevel"]
+        return str(self._req("GET", f"/config/{subject}")["compatibilityLevel"])
 
     def register(self, subject: str, schema: str) -> int:
         """New version (or the existing id if this exact schema is registered already)."""
@@ -81,15 +83,16 @@ class SchemaRegistry:
         return bool(self._req("POST", f"/compatibility/subjects/{subject}/versions/latest",
                               {"schema": schema})["is_compatible"])
 
-    def versions(self, subject: str) -> list:
-        return self._req("GET", f"/subjects/{subject}/versions")
+    def versions(self, subject: str) -> List[int]:
+        return [int(v) for v in self._req("GET", f"/subjects/{subject}/versions")]
 
-    def version(self, subject: str, version: int) -> dict:
-        return self._req("GET", f"/subjects/{subject}/versions/{version}")
+    def version(self, subject: str, version: int) -> Json:
+        out: Json = self._req("GET", f"/subjects/{subject}/versions/{version}")
+        return out
 
     def schema_by_id(self, schema_id: int) -> str:
         if schema_id not in self._by_id:
-            self._by_id[schema_id] = self._req("GET", f"/schemas/ids/{schema_id}")["schema"]
+            self._by_id[schema_id] = str(self._req("GET", f"/schemas/ids/{schema_id}")["schema"])
         return self._by_id[schema_id]
 
 
@@ -100,8 +103,10 @@ def frame(schema_id: int, payload: bytes) -> bytes:
 def unframe(message: bytes) -> Tuple[Optional[int], bytes]:
     """(schema id, Avro payload) for a framed message, (None, message) otherwise."""
     if message and len(message) >= 5 and message[0] == MAGIC:
-        return struct.unpack(">I", message[1:5])[0], message[5:]
+        sid: int = struct.unpack(">I", message[1:5])[0]
+        return sid, message[5:]
     return None, message
+
 
 class SensorDecoder:
     """Decodes stress-topic messages the way the Flink deserializer does: Confluent-framed
@@ -113,19 +118,21 @@ class SensorDecoder:
         import avro.io
         import avro.schema
         self._avro = avro
-        parse = lambda v: avro.schema.parse(schema_text(v, schemas_dir))  # noqa: E731
+        def parse(v: int) -> Any:
+            return avro.schema.parse(schema_text(v, schemas_dir))
+
         self.current = parse(CURRENT_VERSION)
         self.plain = [avro.io.DatumReader(self.current)] + [
             avro.io.DatumReader(parse(v), self.current) for v in range(CURRENT_VERSION - 1, 0, -1)]
         self.registry = SchemaRegistry(registry_url) if registry_url else None
-        self.framed: dict = {}
+        self.framed: Dict[int, Any] = {}
 
-    def _read(self, reader, payload: bytes):
+    def _read(self, reader: Any, payload: bytes) -> Optional[Json]:
         buf = io.BytesIO(payload)
         rec = reader.read(self._avro.io.BinaryDecoder(buf))
         return rec if buf.tell() == len(payload) else None
 
-    def decode(self, message: bytes):
+    def decode(self, message: bytes) -> Optional[Json]:
         sid, payload = unframe(message)
         if sid is not None and self.registry is not None:
             try:

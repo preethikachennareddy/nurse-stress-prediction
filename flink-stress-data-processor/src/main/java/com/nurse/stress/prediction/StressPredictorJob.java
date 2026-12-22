@@ -55,7 +55,7 @@ public class StressPredictorJob {
 
     public static void main(String[] args) throws Exception {
         JobConfig cfg = JobConfig.fromEnv();
-        ModelContract.Info model = ModelContract.fetch(cfg.predictionUrl, cfg.windowSecondsFallback, 60);
+        ModelContract.Info model = ModelContract.fetch(cfg.predictionUrl, cfg.predictionApiKey, cfg.windowSecondsFallback, 60);
         int windowSeconds = model.windowSeconds;
         SiteAlertParams alertParams = SiteAlertParams.resolve(cfg, model.alerting, readSites(cfg.sitesConfig));
         LOG.info("alert rule: {}", alertParams);

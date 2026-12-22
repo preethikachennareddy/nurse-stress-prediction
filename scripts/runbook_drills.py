@@ -27,8 +27,7 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, FLINK, KAFKA, compose, dlq_since, fail, get_json, influx, log, run_source,  # noqa: E402
-                    running_job, wait_for)
+from common import API, FLINK, compose, dlq_since, fail, get_json, influx, log, run_source, running_job, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOWN_S = int(os.environ.get("DRILL_DOWN_S", "30"))

@@ -34,10 +34,18 @@ final class ModelContract {
     }
 
     static Info fetch(String predictionUrl, int fallbackWindowSeconds, int attempts) {
+        return fetch(predictionUrl, null, fallbackWindowSeconds, attempts);
+    }
+
+    static Info fetch(String predictionUrl, String apiKey, int fallbackWindowSeconds, int attempts) {
         HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(2)).build();
-        HttpRequest req = HttpRequest.newBuilder(URI.create(predictionUrl + "/v1/model"))
-                .timeout(Duration.ofSeconds(3)).GET().build();
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(predictionUrl + "/v1/model"))
+                .timeout(Duration.ofSeconds(3)).GET();
+        if (apiKey != null && !apiKey.isBlank()) {
+            b.header("X-API-Key", apiKey);
+        }
+        HttpRequest req = b.build();
         for (int i = 1; i <= attempts; i++) {
             try {
                 HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());

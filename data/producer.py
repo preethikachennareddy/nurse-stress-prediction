@@ -27,6 +27,7 @@ PRODUCER_SCHEMA_VERSIONS  comma-separated schema versions (e.g. 2,3); virtual nu
 """
 from __future__ import annotations
 
+import csv
 import heapq
 import json
 import os
@@ -39,13 +40,18 @@ from collections import Counter
 from datetime import datetime, timezone
 from io import TextIOWrapper
 
-import csv
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from replay import (MALFORMED_KINDS, SAMPLE_INTERVAL_S, battery_level, encode_avro,  # noqa: E402
-                    events_from_rows, load_schema, make_malformed, site_for)
-from schema_registry import (CURRENT_VERSION, SUBJECT, SchemaRegistry, frame,  # noqa: E402
-                             schema_path, schema_text)
+from replay import (  # noqa: E402
+    MALFORMED_KINDS,
+    SAMPLE_INTERVAL_S,
+    battery_level,
+    encode_avro,
+    events_from_rows,
+    load_schema,
+    make_malformed,
+    site_for,
+)
+from schema_registry import CURRENT_VERSION, SUBJECT, SchemaRegistry, frame, schema_path, schema_text  # noqa: E402
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 TOPIC = os.getenv("TOPIC", "stress-topic")
@@ -218,10 +224,10 @@ def main() -> None:
                 if roll < MALFORMED_RATE:
                     kind = rng.choice(MALFORMED_KINDS)
                     producer.send(TOPIC, key, writers.encode(
-                        version, lambda sc: make_malformed(record, sc, kind, rng)))
+                        version, lambda sc, rec=record, k=kind: make_malformed(rec, sc, k, rng)))
                     stats[f"malformed_{kind}"] += 1
                     continue
-                payload = writers.encode(version, lambda sc: encode_avro(record, sc))
+                payload = writers.encode(version, lambda sc, rec=record: encode_avro(rec, sc))
                 if roll < MALFORMED_RATE + LATE_RATE:
                     heapq.heappush(delayed, (now + LATE_DELAY_S, key, payload))
                     stats["late_held"] += 1

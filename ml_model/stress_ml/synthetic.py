@@ -24,7 +24,7 @@ def make(n_nurses: int = 6, minutes_per_segment: float = 3.0, segments_per_nurse
         base_temp = rng.normal(32.5, 1.0)
         t0 = pd.Timestamp("2020-07-01", tz="UTC") + pd.Timedelta(days=n)
         t = t0
-        for s in range(segments_per_nurse):
+        for _ in range(segments_per_nurse):
             label = int(rng.integers(0, 3))
             k = int(minutes_per_segment * 60 * hz)
             ts = t + pd.to_timedelta(np.arange(k) / hz, unit="s")

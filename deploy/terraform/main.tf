@@ -23,6 +23,17 @@ resource "random_password" "grafana_admin" {
   special = false
 }
 
+# Prediction API keys: one for the Flink job, one for operators (curl, scripts).
+resource "random_password" "api_key_flink" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "api_key_ops" {
+  length  = 32
+  special = false
+}
+
 resource "aws_key_pair" "admin" {
   key_name_prefix = "nurse-stress-"
   public_key      = var.ssh_public_key
@@ -89,6 +100,8 @@ resource "aws_instance" "demo" {
     repo_url               = var.repo_url
     repo_ref               = var.repo_ref
     grafana_admin_password = random_password.grafana_admin.result
+    api_key_flink          = random_password.api_key_flink.result
+    api_key_ops            = random_password.api_key_ops.result
   })
   user_data_replace_on_change = true
 

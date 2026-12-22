@@ -167,6 +167,12 @@ services:
       # Promoted models (scripts/promote_model.py): champion serves, challenger scores in shadow.
       MODEL_STORE: /models
       MODEL_RELOAD_S: ${MODEL_RELOAD_S:-5}
+      # API keys (name:key[:limit per minute], 0 = unlimited). These defaults are for local use
+      # only; deploy/docker-compose.public.yml refuses to start without real ones.
+      API_KEYS: ${API_KEYS:-flink:local-flink-key:0,ops:local-ops-key}
+      # Local only: GETs work without a key (Swagger UI, the Grafana "explain" link). POSTs never do.
+      API_ANONYMOUS_READ: ${API_ANONYMOUS_READ:-true}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-600}
     volumes:
       - ./config:/config:ro
       - ./models:/models:ro
@@ -184,6 +190,7 @@ services:
       FLINK_PROPERTIES: *flink-properties
       KAFKA_BOOTSTRAP: kafka:9092
       PREDICTION_URL: http://stress-prediction-service:5000
+      PREDICTION_API_KEY: ${FLINK_API_KEY:-local-flink-key}
       INFLUX_URL: http://influxdb:8086
       INFLUX_DB: flink_sink
       CHECKPOINT_INTERVAL_MS: ${CHECKPOINT_INTERVAL_MS:-10000}
@@ -284,6 +291,7 @@ services:
     environment:
       PYTHONUNBUFFERED: "1"
       SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      PREDICTION_API_KEY: ${FLINK_API_KEY:-local-flink-key}
     restart: unless-stopped
 
 volumes:

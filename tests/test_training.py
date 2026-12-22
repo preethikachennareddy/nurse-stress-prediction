@@ -36,7 +36,8 @@ def test_training_pipeline_exports_servable_model(tmp_path):
     # The random split must look better than the nurse split: that is the leakage we report.
     assert r["row_level"]["random_split"]["macro_f1"] > r["row_level"]["nurse_split"]["macro_f1"]
     # The README generator understands what training writes.
-    import importlib.util, os
+    import importlib.util
+    import os
     spec = importlib.util.spec_from_file_location(
         "urr", os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "update_readme_results.py"))
     urr = importlib.util.module_from_spec(spec)

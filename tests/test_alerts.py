@@ -60,7 +60,7 @@ def _nurses(n=6, windows=480, seed=0):
     for k in range(n):
         labels = np.repeat(rng.choice([0, 0, 0, 1, 2], windows // 40), 40)
         p = np.clip(np.where(labels == 2, 0.75, 0.2) + rng.normal(0, 0.15, len(labels)), 0, 1)
-        for i, (y, q) in enumerate(zip(labels, p)):
+        for i, (y, q) in enumerate(zip(labels, p, strict=True)):
             rows.append({"id": f"N{k}", "window_start": i * W, "label": int(y), "p": q})
     return pd.DataFrame(rows)
 

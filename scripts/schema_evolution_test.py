@@ -24,10 +24,21 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (KAFKA, PROMETHEUS, ROOT, SCHEMA_REGISTRY, dlq_since, fail, get_json, influx, log,  # noqa: E402
-                    prom, prom_vector, run_source, running_job, wait_for)
-from schema_registry import (CURRENT_VERSION, SUBJECT, RegistryError, SchemaRegistry, frame,  # noqa: E402
-                             schema_text)
+from common import (  # noqa: E402
+    KAFKA,
+    ROOT,
+    SCHEMA_REGISTRY,
+    dlq_since,
+    fail,
+    influx,
+    log,
+    prom,
+    prom_vector,
+    run_source,
+    running_job,
+    wait_for,
+)
+from schema_registry import CURRENT_VERSION, SUBJECT, RegistryError, SchemaRegistry, frame, schema_text  # noqa: E402
 
 SCHEMAS = os.path.join(ROOT, "schemas")
 OUT = os.path.join(ROOT, "reports", "schema_evolution.json")
@@ -87,7 +98,7 @@ def main():
     log(f"decoded by writer schema: {decoded}")
     for nurse, v in NURSES.items():
         if v >= 3:
-            wait_for(f"battery_min for {nurse} (writes v{v})", lambda: battery_windows(nurse) > 0, 180)
+            wait_for(f"battery_min for {nurse} (writes v{v})", lambda n=nurse: battery_windows(n) > 0, 180)
     battery = {n: battery_windows(n) for n in NURSES}
     for nurse, v in NURSES.items():
         if v < 3 and battery[nurse]:

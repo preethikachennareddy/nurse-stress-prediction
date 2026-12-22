@@ -2,13 +2,13 @@
 Monitoring service that checks Flink/Spark processing latency
 and triggers Dask fallback when resource constraints are detected.
 """
-import time
 import logging
+import time
+from typing import Optional
+
 import requests
 import yaml
 from influxdb import InfluxDBClient
-from datetime import datetime, timedelta
-from typing import Optional
 
 logging.basicConfig(
     level=logging.INFO,
@@ -21,20 +21,20 @@ class LatencyMonitor:
     def __init__(self, config_path: str = "config.yaml"):
         with open(config_path, 'r') as f:
             self.config = yaml.safe_load(f)
-        
+
         self.influx_client = InfluxDBClient(
             host=self.config['influxdb']['url'].replace('http://', '').split(':')[0],
             port=int(self.config['influxdb']['url'].split(':')[-1]),
             database=self.config['influxdb']['database']
         )
-        
+
         self.latency_threshold = self.config['monitoring']['latency_threshold_seconds']
         self.consecutive_violations = self.config['monitoring']['consecutive_violations']
         self.check_interval = self.config['monitoring']['check_interval_seconds']
-        
+
         self.violation_count = 0
         self.fallback_active = False
-        
+
     def get_processing_latency(self) -> Optional[float]:
         """
         Current end-to-end latency of the Flink job, as written by its InfluxDB sink.
@@ -55,11 +55,11 @@ class LatencyMonitor:
 
             logger.info(f"Current processing latency: {latency_seconds:.2f}s")
             return latency_seconds
-            
+
         except Exception as e:
             logger.error(f"Error querying InfluxDB: {e}")
             return None
-    
+
     def check_flink_health(self) -> bool:
         """
         Check if Flink is running and healthy.
@@ -76,7 +76,7 @@ class LatencyMonitor:
         except Exception as e:
             logger.warning(f"Flink health check failed: {e}")
             return False
-    
+
     def should_trigger_fallback(self) -> bool:
         """
         Determine if fallback should be triggered based on latency and health checks.
@@ -88,11 +88,11 @@ class LatencyMonitor:
         else:
             # Check latency
             latency = self.get_processing_latency()
-            
+
             if latency is None:
                 # No data - might be starting up
                 return False
-            
+
             if latency > self.latency_threshold:
                 self.violation_count += 1
                 logger.warning(
@@ -104,39 +104,39 @@ class LatencyMonitor:
                 if self.violation_count > 0:
                     logger.info("Latency back to normal, resetting violation count")
                 self.violation_count = 0
-        
+
         # Trigger fallback if we have consecutive violations
         if self.violation_count >= self.consecutive_violations:
             return True
-        
+
         return False
-    
+
     def should_resume_primary(self) -> bool:
         """
         Check if we should switch back to primary (Flink) processing.
         """
         if not self.fallback_active:
             return False
-        
+
         # Check if Flink is healthy and latency is acceptable
         if self.check_flink_health():
             latency = self.get_processing_latency()
             if latency and latency < self.latency_threshold * 0.5:  # 50% threshold for hysteresis
                 logger.info("Primary processing path is healthy, can resume")
                 return True
-        
+
         return False
-    
+
     def run(self, on_fallback_trigger, on_primary_resume):
         """
         Main monitoring loop.
-        
+
         Args:
             on_fallback_trigger: Callback function to trigger fallback
             on_primary_resume: Callback function to resume primary processing
         """
         logger.info("Starting latency monitor...")
-        
+
         while True:
             try:
                 if not self.fallback_active:
@@ -152,9 +152,9 @@ class LatencyMonitor:
                         logger.info("RESUMING PRIMARY PROCESSING MODE")
                         self.fallback_active = False
                         on_primary_resume()
-                
+
                 time.sleep(self.check_interval)
-                
+
             except KeyboardInterrupt:
                 logger.info("Monitor stopped by user")
                 break
@@ -167,10 +167,10 @@ if __name__ == "__main__":
     def trigger_fallback():
         logger.info("Fallback triggered - start Dask processor")
         # In production, this would signal the orchestrator
-    
+
     def resume_primary():
         logger.info("Primary resumed - stop Dask processor")
         # In production, this would signal the orchestrator
-    
+
     monitor = LatencyMonitor()
     monitor.run(trigger_fallback, resume_primary)

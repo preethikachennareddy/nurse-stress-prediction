@@ -14,6 +14,10 @@ Stress prediction service.
     POST /v1/models/reload         check MODEL_STORE for new models now (also done every MODEL_RELOAD_S)
     GET  /health                   liveness + model loaded
     GET  /metrics                  Prometheus metrics (latency, classes, drift)
+
+Every route but /health, /metrics and the docs needs an X-API-Key header when API_KEYS is
+set (app/security.py); requests are rate-limited per key or client IP and get a request id
+(app/obs.py) that is returned in X-Request-ID and written to every JSON log line.
 """
 from __future__ import annotations
 
@@ -21,22 +25,27 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from typing import Dict, List, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Mapping, Optional
 
-from fastapi import FastAPI, HTTPException, Path, Query, Request
-from fastapi.responses import PlainTextResponse
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.security import APIKeyHeader
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
 from .drift import DriftMonitor
 from .explain import explain
 from .influx import NURSE_ID_RE, SITE_ID_RE, InfluxClient
-from .sites import load_sites
 from .model import STRESS_LABELS, FeatureError, StressModel
+from .obs import REQUEST_ID_HEADER, new_request_id, request_id, setup_logging
 from .registry import Loaded, ModelStore
+from .security import HEADER as API_KEY_HEADER
+from .security import Security
+from .sites import load_sites
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+setup_logging()
 log = logging.getLogger("api")
+access_log = logging.getLogger("api.access")
 
 MODEL_DIR = os.getenv("MODEL_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "ml_model", "artifacts"))
 INFLUX_URL = os.getenv("INFLUX_URL", "http://influxdb:8086")
@@ -60,6 +69,11 @@ SHADOW_DIFF = Histogram("stress_shadow_p_high_abs_diff", "|P(high) champion - P(
                         buckets=(0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0))
 EXPLANATIONS = Counter("stress_explanations_total", "Explanations served", ["kind"])
 SHADOW_ERRORS = Counter("stress_shadow_errors_total", "Challenger failed to score a window")
+REQUESTS = Counter("stress_api_requests_total", "HTTP requests by principal and status class",
+                   ["principal", "status"])
+DENIED = Counter("stress_api_denied_total", "Requests refused before reaching a route", ["reason"])
+
+SECURITY = Security.from_env()
 
 
 class PredictRequest(BaseModel):
@@ -97,10 +111,10 @@ class NurseStress(BaseModel):
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    monitor = None
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    monitor: Optional[DriftMonitor] = None
 
-    def on_change(role: str, old: Optional[Loaded], new: Optional[Loaded]):
+    def on_change(role: str, old: Optional[Loaded], new: Optional[Loaded]) -> None:
         if old:
             try:
                 MODEL_INFO.remove(role, old.model.version, old.source)
@@ -121,6 +135,11 @@ async def lifespan(app: FastAPI):
     app.state.store = store
     app.state.influx = InfluxClient(INFLUX_URL, INFLUX_DB)
     app.state.sites = load_sites(SITES_CONFIG)
+    if not SECURITY.enabled:
+        log.warning("API_KEYS is empty: authentication is OFF. Set API_KEYS for anything but local development.")
+    else:
+        log.info("API keys configured", extra={"key_names": [k.name for k in SECURITY.keys],
+                                               "anonymous_read": SECURITY.anonymous_read})
     champion = store.champion.model
     log.info("loaded model %s from %s (window=%ss, %d features)", champion.version, store.champion.source,
              champion.window_seconds, len(champion.feature_names))
@@ -138,20 +157,51 @@ async def lifespan(app: FastAPI):
         monitor.stop()
 
 
-app = FastAPI(title="Nurse Stress Prediction API", version="2.0.0", lifespan=lifespan)
+# Declared for the OpenAPI "Authorize" button; the check itself is the middleware below.
+_api_key_scheme = APIKeyHeader(name=API_KEY_HEADER, auto_error=False)
+app = FastAPI(title="Nurse Stress Prediction API", version="2.0.0", lifespan=lifespan,
+              dependencies=[Depends(_api_key_scheme)])
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    rid = new_request_id(request.headers.get(REQUEST_ID_HEADER))
+    token = request_id.set(rid)
+    t0 = time.perf_counter()
+    client = request.client.host if request.client else "unknown"
+    try:
+        d = SECURITY.decide(request.method, request.url.path, request.headers.get(API_KEY_HEADER), client)
+        if not d.allowed:
+            DENIED.labels("rate_limited" if d.status == 429 else "unauthorized").inc()
+            headers = {REQUEST_ID_HEADER: rid}
+            if d.status == 429:
+                headers["Retry-After"] = str(max(1, int(d.retry_after_s + 0.999)))
+            response: Response = JSONResponse({"detail": d.detail, "request_id": rid}, status_code=d.status, headers=headers)
+        else:
+            response = await call_next(request)
+            response.headers[REQUEST_ID_HEADER] = rid
+        if request.url.path != "/metrics":
+            who = "anonymous" if d.principal.startswith("anon:") else d.principal  # bounded label set
+            REQUESTS.labels(who, f"{response.status_code // 100}xx").inc()
+            access_log.info("request", extra={
+                "method": request.method, "path": request.url.path, "status": response.status_code,
+                "duration_ms": round((time.perf_counter() - t0) * 1000, 2), "principal": d.principal})
+        return response
+    finally:
+        request_id.reset(token)
 
 
 @app.get("/health")
-def health(request: Request):
+def health(request: Request) -> Dict[str, str]:
     m: StressModel = request.app.state.store.champion.model
     return {"status": "ok", "model_version": m.version}
 
 
 @app.get("/v1/model")
-def model_info(request: Request):
+def model_info(request: Request) -> Dict[str, Any]:
     m: StressModel = request.app.state.store.champion.model
     md = m.metadata
-    out = {k: md[k] for k in ("model_version", "model_type", "window_seconds", "feature_names",
+    out: Dict[str, Any] = {k: md[k] for k in ("model_version", "model_type", "window_seconds", "feature_names",
                               "trained_at", "evaluation") if k in md}
     out["calibration"] = m.calibration.get("method", "none")
     out["source"] = request.app.state.store.champion.source
@@ -162,7 +212,7 @@ def model_info(request: Request):
 
 
 @app.post("/v1/predict", response_model=PredictResponse)
-def predict(req: PredictRequest, request: Request):
+def predict(req: PredictRequest, request: Request) -> PredictResponse:
     store: ModelStore = request.app.state.store
     m: StressModel = store.champion.model       # read once: a reload mid-request can't mix models
     challenger = store.challenger
@@ -177,7 +227,7 @@ def predict(req: PredictRequest, request: Request):
         REJECTED.labels(reason="bad_features").inc()
         raise HTTPException(422, str(exc)) from exc
     LATENCY.observe(time.perf_counter() - start)
-    level = max(probs, key=probs.get)
+    level = max(probs, key=lambda k: probs[k])
     PREDICTIONS.labels(stress_class=str(level)).inc()
     BY_ROLE.labels("champion", str(level)).inc()
     if challenger is not None:
@@ -191,7 +241,8 @@ def predict(req: PredictRequest, request: Request):
     )
 
 
-def _shadow(store: ModelStore, challenger: Loaded, features, champion_probs) -> None:
+def _shadow(store: ModelStore, challenger: Loaded, features: Mapping[str, float],
+            champion_probs: Dict[int, float]) -> None:
     """Score with the challenger for comparison only; never changes the response."""
     try:
         cp = challenger.model.predict_proba(features)
@@ -199,31 +250,32 @@ def _shadow(store: ModelStore, challenger: Loaded, features, champion_probs) -> 
         SHADOW_ERRORS.inc()
         store.shadow.errors += 1
         return
-    c_level = max(cp, key=cp.get)
+    c_level = max(cp, key=lambda k: cp[k])
     BY_ROLE.labels("challenger", str(c_level)).inc()
-    SHADOW.labels(agree=str(c_level == max(champion_probs, key=champion_probs.get)).lower()).inc()
+    SHADOW.labels(agree=str(c_level == max(champion_probs, key=lambda k: champion_probs[k])).lower()).inc()
     SHADOW_DIFF.observe(abs(champion_probs[2] - cp[2]))
     store.shadow.add(champion_probs, cp)
 
 
 @app.get("/v1/models")
-def models(request: Request):
-    return request.app.state.store.describe()
+def models(request: Request) -> Dict[str, Any]:
+    out: Dict[str, Any] = request.app.state.store.describe()
+    return out
 
 
 @app.post("/v1/models/reload")
-def reload_models(request: Request):
+def reload_models(request: Request) -> Dict[str, Any]:
     changes = request.app.state.store.refresh()
     return {**request.app.state.store.describe(), "changes": changes}
 
 
-def _to_point(row: dict) -> StressPoint:
+def _to_point(row: Dict[str, Any]) -> StressPoint:
     level = int(row["stress_level"])
     return StressPoint(
         window_start_ms=int(row["time"]),
         stress_level=level,
         stress_label=STRESS_LABELS.get(level, "unknown"),
-        probabilities={STRESS_LABELS[i]: row.get(f"p_{i}") for i in range(3) if row.get(f"p_{i}") is not None},
+        probabilities={STRESS_LABELS[i]: float(row[f"p_{i}"]) for i in range(3) if row.get(f"p_{i}") is not None},
         n_events=row.get("n_events"),
         hr_mean=row.get("hr_mean"),
         eda_mean=row.get("eda_mean"),
@@ -233,9 +285,9 @@ def _to_point(row: dict) -> StressPoint:
 
 
 @app.get("/nurses", response_model=List[str])
-def list_nurses(request: Request):
+def list_nurses(request: Request) -> List[str]:
     try:
-        return request.app.state.influx.nurse_ids()
+        return [str(n) for n in request.app.state.influx.nurse_ids()]
     except Exception as exc:
         raise HTTPException(503, f"InfluxDB unavailable: {exc}") from exc
 
@@ -243,7 +295,7 @@ def list_nurses(request: Request):
 @app.get("/nurses/{nurse_id}/stress", response_model=NurseStress)
 def nurse_stress(request: Request,
                  nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
-                 limit: int = Query(10, ge=1, le=500)):
+                 limit: int = Query(10, ge=1, le=500)) -> NurseStress:
     return _nurse_stress(request, nurse_id, limit, None)
 
 
@@ -268,7 +320,7 @@ class Site(BaseModel):
 
 
 @app.get("/sites", response_model=List[Site])
-def list_sites(request: Request):
+def list_sites(request: Request) -> List[Site]:
     configured = getattr(request.app.state, "sites", {})
     influx = request.app.state.influx
     try:
@@ -283,9 +335,9 @@ def list_sites(request: Request):
 
 
 @app.get("/sites/{site}/nurses", response_model=List[str])
-def list_site_nurses(request: Request, site: str = Path(..., pattern=SITE_ID_RE.pattern)):
+def list_site_nurses(request: Request, site: str = Path(..., pattern=SITE_ID_RE.pattern)) -> List[str]:
     try:
-        return request.app.state.influx.nurse_ids(site)
+        return [str(n) for n in request.app.state.influx.nurse_ids(site)]
     except Exception as exc:
         raise HTTPException(503, f"InfluxDB unavailable: {exc}") from exc
 
@@ -294,7 +346,7 @@ def list_site_nurses(request: Request, site: str = Path(..., pattern=SITE_ID_RE.
 def site_nurse_stress(request: Request,
                       site: str = Path(..., pattern=SITE_ID_RE.pattern),
                       nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
-                      limit: int = Query(10, ge=1, le=500)):
+                      limit: int = Query(10, ge=1, le=500)) -> NurseStress:
     return _nurse_stress(request, nurse_id, limit, site)
 
 
@@ -303,7 +355,7 @@ TARGET = Query(None, pattern="^(" + "|".join(STRESS_LABELS.values()) + ")$",
                description="class to explain (default: the predicted class)")
 
 
-def _explain(m: StressModel, features: Dict[str, float], top: int, target: Optional[str]) -> dict:
+def _explain(m: StressModel, features: Dict[str, float], top: int, target: Optional[str]) -> Dict[str, Any]:
     try:
         return explain(m, features, top, LABEL_TO_CLASS[target] if target else None)
     except FeatureError as exc:
@@ -312,7 +364,7 @@ def _explain(m: StressModel, features: Dict[str, float], top: int, target: Optio
 
 @app.post("/v1/explain")
 def explain_window(req: PredictRequest, request: Request, top: int = Query(3, ge=1, le=16),
-                   target: Optional[str] = TARGET):
+                   target: Optional[str] = TARGET) -> Dict[str, Any]:
     m: StressModel = request.app.state.store.champion.model
     if req.window_seconds != m.window_seconds:
         raise HTTPException(422, f"model expects {m.window_seconds}s windows, got {req.window_seconds}s")
@@ -321,7 +373,7 @@ def explain_window(req: PredictRequest, request: Request, top: int = Query(3, ge
 
 
 def _explain_stored(request: Request, nurse_id: str, site: Optional[str], window_start_ms: Optional[int],
-                    top: int, target: Optional[str]) -> dict:
+                    top: int, target: Optional[str]) -> Dict[str, Any]:
     influx = request.app.state.influx
     try:
         rows = (influx.window_for_nurse(nurse_id, window_start_ms, site) if window_start_ms is not None
@@ -352,7 +404,7 @@ def _explain_stored(request: Request, nurse_id: str, site: Optional[str], window
 @app.get("/nurses/{nurse_id}/explain")
 def nurse_explain(request: Request, nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
                   window_start_ms: Optional[int] = Query(None, ge=0), top: int = Query(3, ge=1, le=16),
-                  target: Optional[str] = TARGET):
+                  target: Optional[str] = TARGET) -> Dict[str, Any]:
     return _explain_stored(request, nurse_id, None, window_start_ms, top, target)
 
 
@@ -360,10 +412,10 @@ def nurse_explain(request: Request, nurse_id: str = Path(..., pattern=NURSE_ID_R
 def site_nurse_explain(request: Request, site: str = Path(..., pattern=SITE_ID_RE.pattern),
                        nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
                        window_start_ms: Optional[int] = Query(None, ge=0), top: int = Query(3, ge=1, le=16),
-                       target: Optional[str] = TARGET):
+                       target: Optional[str] = TARGET) -> Dict[str, Any]:
     return _explain_stored(request, nurse_id, site, window_start_ms, top, target)
 
 
 @app.get("/metrics")
-def metrics():
+def metrics() -> PlainTextResponse:
     return PlainTextResponse(generate_latest(), media_type=CONTENT_TYPE_LATEST)

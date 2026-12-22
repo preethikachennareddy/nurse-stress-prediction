@@ -23,9 +23,11 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable, Deque, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional
 
 from .model import StressModel
+
+Json = Dict[str, Any]
 
 log = logging.getLogger("api.registry")
 
@@ -45,7 +47,7 @@ def fingerprint(model_dir: str) -> Optional[str]:
     return h.hexdigest()[:16]
 
 
-def contract(m: StressModel) -> dict:
+def contract(m: StressModel) -> Json:
     return {"window_seconds": m.window_seconds, "feature_names": list(m.feature_names),
             "classes": m.metadata.get("classes")}
 
@@ -61,9 +63,9 @@ class Loaded:
     path: str
     fingerprint: str
     loaded_at: str = field(default_factory=_now)
-    registry: Optional[dict] = None
+    registry: Optional[Json] = None
 
-    def describe(self) -> dict:
+    def describe(self) -> Json:
         md = self.model.metadata
         return {"model_version": self.model.version, "source": self.source, "loaded_at": self.loaded_at,
                 "fingerprint": self.fingerprint, "registry": self.registry,
@@ -74,19 +76,20 @@ class Loaded:
 class ShadowStats:
     """Live champion-vs-challenger comparison since the current pair was loaded."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Lock()
         self.reset()
 
-    def reset(self):
+    def reset(self) -> None:
         self.n = 0
         self.agree = 0
         self.abs_diff_sum = 0.0
         self.classes = {r: [0, 0, 0] for r in ROLES}
         self.errors = 0
 
-    def add(self, champion: Dict[int, float], challenger: Dict[int, float]):
-        c, k = max(champion, key=champion.get), max(challenger, key=challenger.get)
+    def add(self, champion: Dict[int, float], challenger: Dict[int, float]) -> None:
+        c = max(champion, key=lambda i: champion[i])
+        k = max(challenger, key=lambda i: challenger[i])
         with self.lock:
             self.n += 1
             self.agree += int(c == k)
@@ -94,7 +97,7 @@ class ShadowStats:
             self.classes["champion"][c] += 1
             self.classes["challenger"][k] += 1
 
-    def describe(self) -> dict:
+    def describe(self) -> Json:
         with self.lock:
             n = self.n
             return {"windows": n, "errors": self.errors,
@@ -107,13 +110,13 @@ class ShadowStats:
 class ModelStore:
     def __init__(self, image_dir: str, store_dir: Optional[str],
                  on_change: Optional[Callable[[str, Optional[Loaded], Optional[Loaded]], None]] = None,
-                 on_event: Optional[Callable[[dict], None]] = None):
+                 on_event: Optional[Callable[[Json], None]] = None):
         self.image_dir = image_dir
         self.store_dir = store_dir
         self.on_change = on_change
         self.on_event = on_event
         self.lock = threading.Lock()
-        self.events: Deque[dict] = deque(maxlen=20)
+        self.events: Deque[Json] = deque(maxlen=20)
         self.shadow = ShadowStats()
         self.champion: Loaded = self._load_champion_initial()
         self.contract = contract(self.champion.model)
@@ -146,8 +149,8 @@ class ModelStore:
                 log.error("champion in %s does not load (%s); serving the image model", d, exc)
         return self._read(self.image_dir, "image")
 
-    def _event(self, role: str, result: str, version: Optional[str], detail: str = "") -> dict:
-        e = {"at": _now(), "role": role, "result": result, "model_version": version, "detail": detail}
+    def _event(self, role: str, result: str, version: Optional[str], detail: str = "") -> Json:
+        e: Json = {"at": _now(), "role": role, "result": result, "model_version": version, "detail": detail}
         self.events.appendleft(e)
         if self.on_event:
             try:
@@ -165,20 +168,20 @@ class ModelStore:
             return None
         return "; ".join(f"{k}: serving {self.contract[k]!r}, new {got[k]!r}" for k in diffs)
 
-    def refresh(self) -> List[dict]:
+    def refresh(self) -> List[Json]:
         """Load any model whose files changed. Returns the events this call produced."""
-        out = []
+        out: List[Json] = []
         with self.lock:
             for role in ROLES:
                 out.extend(self._refresh_role(role))
         return out
 
-    def _refresh_role(self, role: str) -> List[dict]:
+    def _refresh_role(self, role: str) -> List[Json]:
         current: Optional[Loaded] = getattr(self, role)
         d = self._role_dir(role)
         fp = fingerprint(d) if d else None
-        if fp is None:
-            if role == "champion" and current.source == "registry":
+        if d is None or fp is None:
+            if role == "champion" and current is not None and current.source == "registry":
                 # Served copy removed: go back to the model in the image.
                 return self._swap(role, self._read(self.image_dir, "image"), "fallback_to_image")
             if role == "challenger" and current is not None:
@@ -203,7 +206,7 @@ class ModelStore:
                                 why + ". Restart the Flink job and the API to change the contract.")]
         return self._swap(role, new, "loaded")
 
-    def _swap(self, role: str, new: Loaded, result: str) -> List[dict]:
+    def _swap(self, role: str, new: Loaded, result: str) -> List[Json]:
         old = getattr(self, role)
         setattr(self, role, new)  # one reference assignment: requests see the old or the new model
         self._rejected.pop(role, None)
@@ -214,7 +217,7 @@ class ModelStore:
             detail += "; its alert rule differs: the Flink job reads the rule at start, restart it to apply"
         return [self._event(role, result, new.model.version, detail)]
 
-    def _notify(self, role, old, new):
+    def _notify(self, role: str, old: Optional[Loaded], new: Optional[Loaded]) -> None:
         if self.on_change:
             try:
                 self.on_change(role, old, new)
@@ -223,7 +226,7 @@ class ModelStore:
 
     # ------------------------------------------------------------------ background
     def start(self, interval_s: float) -> threading.Thread:
-        def loop():
+        def loop() -> None:
             while True:
                 time.sleep(interval_s)
                 try:
@@ -234,7 +237,7 @@ class ModelStore:
         t.start()
         return t
 
-    def describe(self) -> dict:
+    def describe(self) -> Json:
         return {"champion": self.champion.describe(),
                 "challenger": self.challenger.describe() if self.challenger else None,
                 "serving_contract": {"window_seconds": self.contract["window_seconds"],

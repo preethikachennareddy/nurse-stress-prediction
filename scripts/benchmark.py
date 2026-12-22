@@ -38,8 +38,9 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import API, get_json, influx, log, prom, run_source, running_job, wait_for  # noqa: E402
 import latency  # noqa: E402
+
+from common import API, get_json, influx, log, prom, run_source, running_job, wait_for  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OP = "flink_taskmanager_job_task_operator_"
@@ -59,7 +60,7 @@ def machine() -> dict:
         with open("/proc/meminfo") as f:
             info["mem_gb"] = round(int(f.readline().split()[1]) / 1024 / 1024, 1)
         with open("/proc/cpuinfo") as f:
-            info["cpu_model"] = next((l.split(":", 1)[1].strip() for l in f if l.startswith("model name")), None)
+            info["cpu_model"] = next((ln.split(":", 1)[1].strip() for ln in f if ln.startswith("model name")), None)
     except OSError:
         pass
     return info
@@ -83,8 +84,9 @@ def increases(seconds: int) -> dict:
 
 def by_task(metric: str) -> dict:
     """{task chain name: max over subtasks}"""
-    from common import PROMETHEUS
     import urllib.parse
+
+    from common import PROMETHEUS
     res = get_json(f"{PROMETHEUS}/api/v1/query?" + urllib.parse.urlencode({"query": f"{TASK}{metric}"}))
     out: dict = {}
     for r in res["data"]["result"]:

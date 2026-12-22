@@ -43,7 +43,7 @@ def test_retries_until_the_webhook_accepts_then_updates_metrics():
     assert n.handle(OPEN) is True
     assert len(calls) == 3 and sleeps == [0.5, 1.0]  # exponential backoff
     assert metric("stress_alert_webhook_failures_total") == failures + 2
-    assert metric("stress_alerts_active", nurse_id="6D") == 1
+    assert metric("stress_alerts_active", site="default", nurse_id="6D") == 1
     assert metric("stress_alert_webhook_up") == 1
 
 
@@ -55,7 +55,7 @@ def test_duplicates_are_posted_once_and_resolve_clears_the_gauge():
     assert not n.handle({**OPEN, "alert_id": "BG:5", "nurse_id": "BG"})
     assert n.handle({**RESOLVED, "alert_id": "BG:5", "nurse_id": "BG"})
     assert len(posted) == 2 and metric("stress_alert_duplicates_total") == dup + 1
-    assert metric("stress_alerts_active", nurse_id="BG") == 0
+    assert metric("stress_alerts_active", site="default", nurse_id="BG") == 0
 
 
 def test_backoff_is_capped():
@@ -71,3 +71,11 @@ def test_memory_of_seen_alerts_is_bounded(remember):
     for i in range(5):
         n.handle({**OPEN, "alert_id": f"Z:{i}"})
     assert len(n.seen) == remember
+
+
+def test_message_names_the_site_when_there_is_one():
+    from notifier import format_message
+    a = {"nurse_id": "6D", "site": "ward-a", "status": "open", "p_high": 0.8, "threshold_on": 0.6, "k_on": 3,
+         "window_seconds": 30, "opened_window_start_ms": 0}
+    assert format_message(a).startswith("[ALERT] Nurse 6D (ward-a): sustained high stress.")
+    assert format_message({**a, "site": "default"}).startswith("[ALERT] Nurse 6D: ")

@@ -24,7 +24,11 @@ class InfluxLineProtocolTest {
 
         String line = InfluxLineProtocol.format(p, 1_700_000_031_250L);
 
-        assertTrue(line.startsWith("stress_predictions,id=6D stress_level=2i,p_0=0.1,p_1=0.2,p_2=0.7"), line);
+        assertTrue(line.startsWith("stress_predictions,id=6D,site=default stress_level=2i,p_0=0.1,p_1=0.2,p_2=0.7"),
+                line);
+        w.site = "ward-a";
+        assertTrue(InfluxLineProtocol.format(p, 1_700_000_031_250L)
+                .startsWith("stress_predictions,id=6D,site=ward-a stress_level=2i"));
         assertTrue(line.contains(",hr_mean=88.5"), line);
         assertTrue(line.contains(",n_events=960i"), line);
         assertTrue(line.contains(",e2e_latency_ms=250i"), line);

@@ -3,7 +3,10 @@ Stress prediction service.
 
     POST /v1/predict               score one window of features (called by Flink)
     GET  /nurses                   nurses with predictions in InfluxDB
-    GET  /nurses/{id}/stress       latest stress scores for one nurse
+    GET  /nurses/{id}/stress       latest stress scores for one nurse (any site)
+    GET  /sites                    sites: configured in config/sites.json and/or seen in InfluxDB
+    GET  /sites/{site}/nurses      nurses with predictions at one site
+    GET  /sites/{site}/nurses/{id}/stress   latest stress scores for one nurse at one site
     GET  /v1/model                 model version, window size, CV metrics
     GET  /health                   liveness + model loaded
     GET  /metrics                  Prometheus metrics (latency, classes, drift)
@@ -22,7 +25,8 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 from pydantic import BaseModel, Field
 
 from .drift import DriftMonitor
-from .influx import NURSE_ID_RE, InfluxClient
+from .influx import NURSE_ID_RE, SITE_ID_RE, InfluxClient
+from .sites import load_sites
 from .model import STRESS_LABELS, FeatureError, StressModel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -31,6 +35,7 @@ log = logging.getLogger("api")
 MODEL_DIR = os.getenv("MODEL_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "ml_model", "artifacts"))
 INFLUX_URL = os.getenv("INFLUX_URL", "http://influxdb:8086")
 INFLUX_DB = os.getenv("INFLUX_DB", "flink_sink")
+SITES_CONFIG = os.getenv("SITES_CONFIG", os.path.join(os.path.dirname(__file__), "..", "..", "config", "sites.json"))
 DRIFT_ENABLED = os.getenv("DRIFT_ENABLED", "true").lower() == "true"
 DRIFT_INTERVAL_S = int(os.getenv("DRIFT_INTERVAL_S", "60"))
 DRIFT_WINDOW_MIN = int(os.getenv("DRIFT_WINDOW_MIN", "30"))
@@ -70,6 +75,7 @@ class StressPoint(BaseModel):
 
 class NurseStress(BaseModel):
     nurse_id: str
+    site: Optional[str] = None
     latest: StressPoint
     history: List[StressPoint]
 
@@ -78,6 +84,7 @@ class NurseStress(BaseModel):
 async def lifespan(app: FastAPI):
     app.state.model = StressModel.load(MODEL_DIR)
     app.state.influx = InfluxClient(INFLUX_URL, INFLUX_DB)
+    app.state.sites = load_sites(SITES_CONFIG)
     log.info("loaded model %s (window=%ss, %d features)", app.state.model.version,
              app.state.model.window_seconds, len(app.state.model.feature_names))
     if app.state.model.metadata.get("synthetic_data"):
@@ -166,14 +173,58 @@ def list_nurses(request: Request):
 def nurse_stress(request: Request,
                  nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
                  limit: int = Query(10, ge=1, le=500)):
+    return _nurse_stress(request, nurse_id, limit, None)
+
+
+def _nurse_stress(request: Request, nurse_id: str, limit: int, site: Optional[str]) -> NurseStress:
     try:
-        rows = request.app.state.influx.latest_for_nurse(nurse_id, limit)
+        rows = request.app.state.influx.latest_for_nurse(nurse_id, limit, site)
     except Exception as exc:
         raise HTTPException(503, f"InfluxDB unavailable: {exc}") from exc
     if not rows:
-        raise HTTPException(404, f"no predictions for nurse {nurse_id}")
+        where = f" at site {site}" if site else ""
+        raise HTTPException(404, f"no predictions for nurse {nurse_id}{where}")
     points = [_to_point(r) for r in rows]
-    return NurseStress(nurse_id=nurse_id, latest=points[0], history=points)
+    return NurseStress(nurse_id=nurse_id, site=site or rows[0].get("site"), latest=points[0], history=points)
+
+
+class Site(BaseModel):
+    site: str
+    display_name: Optional[str] = None
+    timezone: Optional[str] = None
+    configured: bool
+    nurses: int
+
+
+@app.get("/sites", response_model=List[Site])
+def list_sites(request: Request):
+    configured = getattr(request.app.state, "sites", {})
+    influx = request.app.state.influx
+    try:
+        seen = influx.site_ids()
+        counts = {s: len(influx.nurse_ids(s)) for s in seen}
+    except Exception as exc:
+        raise HTTPException(503, f"InfluxDB unavailable: {exc}") from exc
+    return [Site(site=s, display_name=configured.get(s, {}).get("display_name"),
+                 timezone=configured.get(s, {}).get("timezone"), configured=s in configured,
+                 nurses=counts.get(s, 0))
+            for s in sorted(set(seen) | set(configured))]
+
+
+@app.get("/sites/{site}/nurses", response_model=List[str])
+def list_site_nurses(request: Request, site: str = Path(..., pattern=SITE_ID_RE.pattern)):
+    try:
+        return request.app.state.influx.nurse_ids(site)
+    except Exception as exc:
+        raise HTTPException(503, f"InfluxDB unavailable: {exc}") from exc
+
+
+@app.get("/sites/{site}/nurses/{nurse_id}/stress", response_model=NurseStress)
+def site_nurse_stress(request: Request,
+                      site: str = Path(..., pattern=SITE_ID_RE.pattern),
+                      nurse_id: str = Path(..., pattern=NURSE_ID_RE.pattern),
+                      limit: int = Query(10, ge=1, le=500)):
+    return _nurse_stress(request, nurse_id, limit, site)
 
 
 @app.get("/metrics")

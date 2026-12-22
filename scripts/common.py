@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -29,6 +30,14 @@ def get_json(url, timeout=5, auth=None):
         return json.loads(r.read())
 
 
+def http_status(url, timeout=5):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
 def influx(q):
     url = f"{INFLUX}/query?" + urllib.parse.urlencode({"db": "flink_sink", "q": q, "epoch": "ms"})
     rows = []
@@ -50,6 +59,32 @@ def prom(expr):
     url = f"{PROMETHEUS}/api/v1/query?" + urllib.parse.urlencode({"query": expr})
     res = get_json(url)["data"]["result"]
     return sum(float(r["value"][1]) for r in res) if res else None
+
+
+def dlq_since(wall_ms, reason):
+    """Dead letters with this reason written at or after wall_ms. Reads up to the end offsets
+    taken when called: the DLQ keeps receiving records (injected malformed events), so
+    reading until the topic goes quiet would never return."""
+    from kafka import KafkaConsumer, TopicPartition
+    c = KafkaConsumer(bootstrap_servers=KAFKA, enable_auto_commit=False)
+    parts = [TopicPartition("stress-dlq", p) for p in sorted(c.partitions_for_topic("stress-dlq") or [])]
+    c.assign(parts)
+    start = c.offsets_for_times({tp: int(wall_ms) for tp in parts})
+    end = c.end_offsets(parts)
+    found = []
+    for tp in parts:
+        if start.get(tp) is None:
+            continue
+        c.seek(tp, start[tp].offset)
+        while c.position(tp) < end[tp]:
+            for msg in c.poll(timeout_ms=1000, max_records=500).get(tp, []):
+                if msg.offset >= end[tp]:
+                    break
+                d = json.loads(msg.value)
+                if d.get("reason") == reason:
+                    found.append(d)
+    c.close()
+    return found
 
 
 def wait_for(what, fn, timeout_s, every_s=3):

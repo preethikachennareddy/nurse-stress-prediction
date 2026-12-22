@@ -35,7 +35,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, FLINK, KAFKA, compose, fail, get_json, influx, log, run_source, running_job,  # noqa: E402
+from common import (API, FLINK, KAFKA, compose, dlq_since, fail, get_json, influx, log, run_source, running_job,  # noqa: E402
                     wait_for)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -168,7 +168,11 @@ def main():
                       f'AND time <= {last}ms GROUP BY "id"'):
         written[(row["id"], int(row["time"]))] = int(row["n_events"])
 
-    missing = sorted(k for k in closed if k not in written)
+    # Windows the job dead-lettered on purpose (prediction service unreachable after the
+    # retries, e.g. during the runbook drill that stops it) are accounted for, not lost.
+    dead_lettered = {(d["nurseId"], int(d["eventTimeMs"])) for d in dlq_since(0, "prediction_failed")}
+    missing = sorted(k for k in closed if k not in written and k not in dead_lettered)
+    accounted = sorted(k for k in closed if k not in written and k in dead_lettered)
     wrong = sorted((k, closed[k], written[k]) for k in closed if k in written and written[k] != closed[k])
     extra = sorted(k for k in written if k not in closed)
     result = {
@@ -178,6 +182,7 @@ def main():
         "windows_compared": len(closed),
         "events_in_compared_windows": sum(closed.values()),
         "missing_windows": len(missing),
+        "dead_lettered_windows": len(accounted),
         "count_mismatches": len(wrong),
         "unexpected_windows": len(extra),
         "restored_checkpoint_id": r["id"],

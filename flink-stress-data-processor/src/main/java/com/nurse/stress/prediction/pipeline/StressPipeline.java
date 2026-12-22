@@ -2,12 +2,14 @@ package com.nurse.stress.prediction.pipeline;
 
 import com.nurse.stress.prediction.alerting.AlertFunction;
 import com.nurse.stress.prediction.alerting.AlertParams;
+import com.nurse.stress.prediction.alerting.SiteAlertParams;
 import com.nurse.stress.prediction.config.JobConfig;
 import com.nurse.stress.prediction.model.Alert;
 import com.nurse.stress.prediction.model.DeadLetter;
 import com.nurse.stress.prediction.model.ParsedRecord;
 import com.nurse.stress.prediction.model.Prediction;
 import com.nurse.stress.prediction.model.SensorEvent;
+import com.nurse.stress.prediction.model.Sites;
 import com.nurse.stress.prediction.model.WindowFeatures;
 import com.nurse.stress.prediction.processing.LateEventHandler;
 import com.nurse.stress.prediction.processing.PredictionAsyncFunction;
@@ -67,17 +69,22 @@ public final class StressPipeline {
     }
 
     public static Outputs build(DataStream<ParsedRecord> records, JobConfig cfg, int windowSeconds) {
-        return build(records, cfg, windowSeconds, AlertParams.resolve(cfg, null));
+        return build(records, cfg, windowSeconds, SiteAlertParams.single(AlertParams.resolve(cfg, null)));
     }
 
     public static Outputs build(DataStream<ParsedRecord> records, JobConfig cfg, int windowSeconds,
                                 AlertParams alertParams) {
+        return build(records, cfg, windowSeconds, SiteAlertParams.single(alertParams));
+    }
+
+    public static Outputs build(DataStream<ParsedRecord> records, JobConfig cfg, int windowSeconds,
+                                SiteAlertParams alertParams) {
         SingleOutputStreamOperator<SensorEvent> valid = records
                 .process(new ValidationRouter(cfg.dlqTopic))
                 .name("validate").uid("validate");
 
         SingleOutputStreamOperator<WindowFeatures> windows = valid
-                .keyBy(e -> e.id)
+                .keyBy(e -> Sites.key(e.site, e.id))
                 .window(TumblingEventTimeWindows.of(Duration.ofSeconds(windowSeconds)))
                 // A window fires when the watermark passes its end; events up to
                 // allowedLateness later re-fire it with corrected features (the
@@ -107,7 +114,7 @@ public final class StressPipeline {
                 .union(late, routed.getSideOutput(PredictionRouter.FAILED));
 
         DataStream<Alert> alerts = routed
-                .keyBy(p -> p.window.nurseId)
+                .keyBy(p -> Sites.key(p.window.site, p.window.nurseId))
                 .process(new AlertFunction(alertParams, windowSeconds * 1000L))
                 .name("alerts").uid("alerts");
 

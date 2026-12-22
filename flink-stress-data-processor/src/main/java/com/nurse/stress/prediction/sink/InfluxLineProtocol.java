@@ -1,6 +1,7 @@
 package com.nurse.stress.prediction.sink;
 
 import com.nurse.stress.prediction.model.Prediction;
+import com.nurse.stress.prediction.model.Sites;
 import com.nurse.stress.prediction.processing.Features;
 
 /**
@@ -18,7 +19,10 @@ public final class InfluxLineProtocol {
 
     public static String format(Prediction p, long writeTimeMs) {
         StringBuilder sb = new StringBuilder(512);
-        sb.append(MEASUREMENT).append(",id=").append(escapeTag(p.window.nurseId)).append(' ');
+        // Tags in key order (InfluxDB's recommendation). The series is (id, site), so a window
+        // replayed after recovery overwrites its own point.
+        sb.append(MEASUREMENT).append(",id=").append(escapeTag(p.window.nurseId))
+                .append(",site=").append(escapeTag(p.window.site == null ? Sites.DEFAULT : p.window.site)).append(' ');
         sb.append("stress_level=").append(p.stressLevel).append('i');
         for (int i = 0; i < p.probabilities.length; i++) {
             appendDouble(sb, "p_" + i, p.probabilities[i]);

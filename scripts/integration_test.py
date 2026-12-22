@@ -4,12 +4,15 @@ End-to-end smoke test against a running stack (`docker compose up -d`).
 Checks every hop: producer -> Kafka -> Flink (validate, window, score via API)
 -> InfluxDB -> API read endpoint, plus the dead-letter topic, the alert path
 (Flink alert operator -> stress-alerts -> notifier -> webhook), Prometheus
-metrics and the provisioned Grafana dashboards and alert rules.
+metrics, the provisioned Grafana dashboards and alert rules, and the site tag
+end to end (producer SITES -> Flink -> InfluxDB -> API /sites/... -> Grafana).
 
-CI sets ALERT_THRESHOLD_ON=0 (so the placeholder model's scores always open an
-alert and the path is exercised deterministically) and WEBHOOK_FAIL_FIRST=2
-(the mock webhook rejects the first two posts, so the notifier's retries are
-exercised). The real alert rule comes from training (reports/model_report.md).
+CI sets SITES_FILE=sites.ci.json: thresholds of 0 at both sites (so the
+placeholder model's scores always open an alert and the path is exercised
+deterministically) with K=1 at ward-a and K=2 at ward-b (so each alert must
+carry its own site's rule), and WEBHOOK_FAIL_FIRST=2 (the mock webhook rejects
+the first two posts, so the notifier's retries are exercised). The real alert
+rule comes from training (reports/model_report.md).
 
 Run the stack with a higher malformed rate so the DLQ check is quick:
     MALFORMED_RATE=0.01 docker compose up -d --build
@@ -22,7 +25,7 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import (API, GRAFANA, KAFKA, WEBHOOK, fail, get_json, influx, log, prom,  # noqa: E402
+from common import (API, GRAFANA, KAFKA, WEBHOOK, fail, get_json, http_status, influx, log, prom,  # noqa: E402
                     prom_vector, run_source, running_job, wait_for)
 import latency  # noqa: E402
 
@@ -96,22 +99,65 @@ def measure_latency(window_s, out=os.path.join(ROOT, "reports", "e2e_latency.jso
     return result
 
 
+def sites_config():
+    path = os.path.join(ROOT, "config", os.environ.get("SITES_FILE", "sites.json"))
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)["sites"]
+
+
+def check_sites(expected):
+    """The site tag end to end: producer -> Flink -> InfluxDB -> API -> Grafana."""
+    sites = {s["site"]: s for s in get_json(f"{API}/sites")}
+    for site, nurse in expected.items():
+        if sites.get(site, {}).get("nurses", 0) < 1:
+            fail(f"site {site} has no nurses in /sites: {sites}")
+        got = get_json(f"{API}/sites/{site}/nurses")
+        if got != [nurse]:
+            fail(f"/sites/{site}/nurses = {got}, expected [{nurse}]")
+        s = get_json(f"{API}/sites/{site}/nurses/{nurse}/stress?limit=2")
+        if s["site"] != site or s["latest"]["stress_level"] not in (0, 1, 2):
+            fail(f"bad site-scoped read for {site}/{nurse}: {s}")
+        other = next(n for n in expected.values() if n != nurse)
+        if http_status(f"{API}/sites/{site}/nurses/{other}/stress") != 404:
+            fail(f"nurse {other} is visible at site {site}")
+    tags = {r["value"] for r in influx('SHOW TAG VALUES FROM stress_predictions WITH KEY = "site"')}
+    if not set(expected) <= tags:
+        fail(f"InfluxDB site tags {tags}, expected {set(expected)}")
+    dash = get_json(f"{GRAFANA}/api/dashboards/uid/nurse-stress", auth="admin:admin")["dashboard"]
+    variables = [v["name"] for v in dash["templating"]["list"]]
+    if variables[:2] != ["site", "nurse"]:
+        fail(f"Nurse stress dashboard variables: {variables}")
+    log(f"sites OK: {', '.join(f'{s} -> {n}' for s, n in expected.items())}; Grafana has a site variable")
+
+
 def check_alerts():
-    """At least one alert travelled Flink -> stress-alerts -> notifier -> webhook."""
+    """An alert for every site travelled Flink -> stress-alerts -> notifier -> webhook, each with
+    its own site's rule from the sites file."""
+    configured = sites_config()
+
     def received():
-        got = [b for b in get_json(f"{WEBHOOK}/received") if b.get("alert", {}).get("status") == "open"]
-        return got or None
-    posts = wait_for("an alert at the webhook", received, 180)
-    a = posts[0]["alert"]
-    log(f"webhook got: {posts[0]['text']}")
-    for key in ("alert_id", "nurse_id", "status", "reason", "window_start_ms", "opened_window_start_ms",
-                "p_high", "threshold_on", "threshold_off", "k_on", "k_off", "model_version", "emitted_at_ms"):
-        if key not in a:
-            fail(f"alert payload is missing {key}: {a}")
-    if a["alert_id"] != f"{a['nurse_id']}:{a['opened_window_start_ms']}" or a["reason"] != "sustained_high":
-        fail(f"unexpected alert payload: {a}")
-    if a["p_high"] < a["threshold_on"]:
-        fail(f"alert opened below its threshold: {a}")
+        got = {b["alert"].get("site"): b for b in get_json(f"{WEBHOOK}/received")
+               if b.get("alert", {}).get("status") == "open"}
+        return got if set(configured) <= set(got) else None
+    by_site = wait_for("an alert from every site at the webhook", received, 240)
+    posts = list(by_site.values())
+    for site, post in sorted(by_site.items()):
+        a = post["alert"]
+        log(f"webhook got: {post['text']}")
+        for key in ("alert_id", "site", "nurse_id", "status", "reason", "window_start_ms",
+                    "opened_window_start_ms", "p_high", "threshold_on", "threshold_off", "k_on", "k_off",
+                    "model_version", "emitted_at_ms"):
+            if key not in a:
+                fail(f"alert payload is missing {key}: {a}")
+        if (a["alert_id"] != f"{a['site']}/{a['nurse_id']}:{a['opened_window_start_ms']}"
+                or a["reason"] != "sustained_high"):
+            fail(f"unexpected alert payload: {a}")
+        if a["p_high"] < a["threshold_on"]:
+            fail(f"alert opened below its threshold: {a}")
+        rule = configured.get(site, {}).get("alerting", {})
+        for field, value in rule.items():
+            if a[field] != value:
+                fail(f"alert at {site} has {field}={a[field]}, the sites file says {value}")
     ids = [(b["alert"]["alert_id"], b["alert"]["status"]) for b in get_json(f"{WEBHOOK}/received")]
     if len(ids) != len(set(ids)):
         fail(f"duplicate alert events reached the webhook: {ids}")
@@ -172,6 +218,7 @@ def main():
         fail(f"a stress-topic partition receives no data (offsets per partition: {parts})")
     log(f"stress-topic offsets per partition: {parts}")
     measure_latency(model["window_seconds"])
+    check_sites({"ward-a": "6D", "ward-b": "BG"})
     check_alerts()
 
     dash = get_json(f"{GRAFANA}/api/search?query=", auth="admin:admin")

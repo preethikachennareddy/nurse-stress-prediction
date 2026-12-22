@@ -48,6 +48,9 @@ At-least-once delivery into an idempotent sink gives the same end state as exact
    has definitely passed are compared; the last open window can't have fired yet.
 
 **Pass criteria:** zero missing windows, zero count mismatches, zero unexpected windows.
+A window the job dead-lettered on purpose (`prediction_failed` in `stress-dlq`, e.g. during the
+runbook drill that stops the prediction API, which CI runs just before this test) is counted as
+`dead_lettered_windows`, not as missing: it is accounted for, with its original payload.
 
 ## Why exact counts are a strong check
 

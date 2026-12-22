@@ -2,6 +2,7 @@ package com.nurse.stress.prediction.alerting;
 
 import com.nurse.stress.prediction.model.Alert;
 import com.nurse.stress.prediction.model.Prediction;
+import com.nurse.stress.prediction.model.Sites;
 import org.apache.flink.api.common.state.MapState;
 import org.apache.flink.api.common.state.MapStateDescriptor;
 import org.apache.flink.api.common.state.StateTtlConfig;
@@ -19,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Per-nurse alerting on scored windows (keyed by nurse id).
+ * Per-nurse alerting on scored windows (keyed by site/nurse; the rule can differ per site).
  *
  * Ordering: async scoring may emit a nurse's windows out of order, but never
  * past the watermark that closed them. So each prediction is parked in
@@ -39,7 +40,7 @@ public class AlertFunction extends KeyedProcessFunction<String, Prediction, Aler
 
     static final Duration STATE_TTL = Duration.ofHours(24);
 
-    private final AlertParams params;
+    private final SiteAlertParams sites;
     private final long windowMs;
 
     private transient ValueState<AlertState> state;
@@ -51,7 +52,11 @@ public class AlertFunction extends KeyedProcessFunction<String, Prediction, Aler
     private transient Counter ignored;
 
     public AlertFunction(AlertParams params, long windowMs) {
-        this.params = params.validate();
+        this(SiteAlertParams.single(params), windowMs);
+    }
+
+    public AlertFunction(SiteAlertParams sites, long windowMs) {
+        this.sites = sites;
         this.windowMs = windowMs;
     }
 
@@ -108,11 +113,12 @@ public class AlertFunction extends KeyedProcessFunction<String, Prediction, Aler
             }
         }
         due.sort(Long::compare);
-        String nurse = ctx.getCurrentKey();
+        String key = ctx.getCurrentKey();
+        AlertParams params = sites.forSite(Sites.siteOf(key));
         for (long ws : due) {
             String version = pendingVersion.get(ws);
             for (AlertEvent ev : AlertStateMachine.step(s, params, ws, pendingP.get(ws))) {
-                out.collect(toAlert(nurse, ev, version));
+                out.collect(toAlert(key, params, ev, version));
             }
             pendingP.remove(ws);
             pendingVersion.remove(ws);
@@ -129,7 +135,7 @@ public class AlertFunction extends KeyedProcessFunction<String, Prediction, Aler
             Long g = gapTimer.value();
             if (g != null && g == timestamp) {
                 for (AlertEvent ev : AlertStateMachine.expire(s)) {
-                    out.collect(toAlert(nurse, ev, null));
+                    out.collect(toAlert(key, params, ev, null));
                 }
                 gapTimer.clear();
             }
@@ -137,15 +143,16 @@ public class AlertFunction extends KeyedProcessFunction<String, Prediction, Aler
         state.update(s);
     }
 
-    private Alert toAlert(String nurse, AlertEvent ev, String version) {
+    private Alert toAlert(String key, AlertParams params, AlertEvent ev, String version) {
         if (AlertEvent.OPEN.equals(ev.status)) {
             opened.inc();
         } else {
             resolved.inc();
         }
         Alert a = new Alert();
-        a.alertId = nurse + ":" + ev.openedWindowStartMs;
-        a.nurseId = nurse;
+        a.alertId = key + ":" + ev.openedWindowStartMs;
+        a.nurseId = Sites.nurseOf(key);
+        a.site = Sites.siteOf(key);
         a.status = ev.status;
         a.reason = ev.reason;
         a.windowStartMs = ev.windowStartMs;

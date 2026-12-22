@@ -3,6 +3,8 @@ package com.nurse.stress.prediction.model;
 /** One validated sensor sample. Public fields + no-arg constructor make it a Flink POJO. */
 public class SensorEvent {
     public String id;
+    /** Site the nurse belongs to ({@link Sites#DEFAULT} when the producer sent none). */
+    public String site = Sites.DEFAULT;
     public long eventTimeMs;
     public float x;
     public float y;

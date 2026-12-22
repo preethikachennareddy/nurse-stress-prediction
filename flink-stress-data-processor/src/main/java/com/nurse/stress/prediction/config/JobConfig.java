@@ -12,6 +12,8 @@ public class JobConfig implements Serializable {
     public String dlqTopic = "stress-dlq";
     public String lateTopic = "stress-late-events";
     public String alertsTopic = "stress-alerts";
+    /** Per-site settings (alert rule overrides); a missing file means no per-site overrides. */
+    public String sitesConfig = "/opt/flink/sites/sites.json";
     public String groupId = "flink-stress-consumer";
 
     /** Base URL of the FastAPI prediction service. */
@@ -53,6 +55,7 @@ public class JobConfig implements Serializable {
         c.dlqTopic = env.getOrDefault("DLQ_TOPIC", c.dlqTopic);
         c.lateTopic = env.getOrDefault("LATE_TOPIC", c.lateTopic);
         c.alertsTopic = env.getOrDefault("ALERTS_TOPIC", c.alertsTopic);
+        c.sitesConfig = env.getOrDefault("SITES_CONFIG", c.sitesConfig);
         c.alertThresholdOn = doubleOrNull(env, "ALERT_THRESHOLD_ON");
         c.alertThresholdOff = doubleOrNull(env, "ALERT_THRESHOLD_OFF");
         c.alertKOn = intOrNull(env, "ALERT_K_ON");

@@ -2,10 +2,11 @@ package com.nurse.stress.prediction.model;
 
 /** One alert event, written as JSON to the stress-alerts topic (keyed by nurse id). */
 public class Alert {
-    /** nurseId + ":" + openedWindowStartMs. Open and resolved events of one alert share it, and it is
+    /** site + "/" + nurseId + ":" + openedWindowStartMs. Open and resolved events of one alert share it, and it is
      *  the same after a replay, so consumers can de-duplicate on (alertId, status). */
     public String alertId;
     public String nurseId;
+    public String site;
     public String status;
     public String reason;
     public long windowStartMs;

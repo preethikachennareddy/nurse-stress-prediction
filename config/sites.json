@@ -1,0 +1,14 @@
+{
+  "_doc": "One entry per site (hospital or ward). Site ids: lower case, digits, '-' and '_'. 'alerting' overrides fields of the alert rule the model shipped with (metadata.json); leave it out to use the model's rule. Read by the Flink job at startup (SITES_CONFIG) and by the API (GET /sites). See docs/onboarding-a-new-site.md.",
+  "sites": {
+    "ward-a": {
+      "display_name": "Ward A (replay demo)",
+      "timezone": "Europe/London"
+    },
+    "ward-b": {
+      "display_name": "Ward B (replay demo)",
+      "timezone": "Europe/London",
+      "alerting": {"k_on": 4}
+    }
+  }
+}

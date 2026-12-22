@@ -1,0 +1,18 @@
+# Overrides for the public demo VM (deploy/terraform). Used as:
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.public.yml up --build -d
+#
+# Grafana is the only service the security group exposes. Anonymous visitors get the
+# Viewer role (read-only dashboards); the admin password comes from the VM's
+# environment (set by cloud-init from Terraform's random_password), never "admin".
+services:
+  grafana:
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SECURE: "false"   # plain HTTP demo; put TLS in front for anything real
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_EXPLORE_ENABLED: "false"          # viewers see dashboards, not ad-hoc queries

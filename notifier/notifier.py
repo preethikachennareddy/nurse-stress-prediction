@@ -15,7 +15,7 @@ once per notifier lifetime (bounded memory), and the payload carries alert_id
 so the receiver can de-duplicate across restarts.
 
 Metrics:
-    stress_alerts_active{nurse_id}          1 while an alert is open (from events seen since start)
+    stress_alerts_active{site,nurse_id}     1 while an alert is open (from events seen since start)
     stress_alert_notifications_total{status}
     stress_alert_duplicates_total
     stress_alert_webhook_failures_total     failed POST attempts (each retry counts)
@@ -36,7 +36,7 @@ from prometheus_client import Counter, Gauge, start_http_server
 
 log = logging.getLogger("notifier")
 
-ACTIVE = Gauge("stress_alerts_active", "1 while a stress alert is open for the nurse", ["nurse_id"])
+ACTIVE = Gauge("stress_alerts_active", "1 while a stress alert is open for the nurse", ["site", "nurse_id"])
 NOTIFIED = Counter("stress_alert_notifications_total", "Alert events posted to the webhook", ["status"])
 DUPLICATES = Counter("stress_alert_duplicates_total", "Alert events skipped as duplicates")
 FAILURES = Counter("stress_alert_webhook_failures_total", "Failed webhook POST attempts")
@@ -51,6 +51,8 @@ def _ts(ms: Optional[int]) -> str:
 
 def format_message(a: dict) -> str:
     nurse = a.get("nurse_id", "?")
+    if a.get("site") and a.get("site") != "default":
+        nurse = f"{nurse} ({a['site']})"
     if a.get("status") == "open":
         return (f"[ALERT] Nurse {nurse}: sustained high stress. P(high) {a.get('p_high', 0):.2f}, "
                 f"at or above {a.get('threshold_on')} for {a.get('k_on')} consecutive "
@@ -101,7 +103,8 @@ class Notifier:
                 backoff = min(backoff * 2, self.max_backoff_s)
         WEBHOOK_UP.set(1)
         NOTIFIED.labels(status=alert.get("status", "unknown")).inc()
-        ACTIVE.labels(nurse_id=alert.get("nurse_id", "?")).set(1 if alert.get("status") == "open" else 0)
+        ACTIVE.labels(site=alert.get("site") or "default", nurse_id=alert.get("nurse_id", "?")).set(
+            1 if alert.get("status") == "open" else 0)
         self.seen[key] = None
         if len(self.seen) > self.remember:
             self.seen.popitem(last=False)

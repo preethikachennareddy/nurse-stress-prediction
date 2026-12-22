@@ -114,6 +114,7 @@
         <directory>${project.basedir}/../schemas</directory>
         <includes>
           <include>sensor_event.avsc</include>
+          <include>history/*.avsc</include>
         </includes>
       </resource>
       <resource>

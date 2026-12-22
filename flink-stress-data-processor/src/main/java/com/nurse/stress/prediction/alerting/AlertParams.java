@@ -49,20 +49,35 @@ public class AlertParams implements Serializable {
      * GET /v1/model, may be null), then the defaults.
      */
     public static AlertParams resolve(JobConfig cfg, JsonNode fromModel) {
+        return resolve(cfg, fromModel, null);
+    }
+
+    /**
+     * Precedence: ALERT_* env vars, then the site's entry in the sites file (may be null),
+     * then the model's metadata, then the defaults. Each field is resolved on its own, so a
+     * site can change only its threshold and keep the model's K.
+     */
+    public static AlertParams resolve(JobConfig cfg, JsonNode fromModel, JsonNode fromSite) {
         AlertParams p = new AlertParams();
-        if (fromModel != null && fromModel.isObject()) {
-            p.thresholdOn = fromModel.path("threshold_on").asDouble(p.thresholdOn);
-            p.thresholdOff = fromModel.path("threshold_off").asDouble(p.thresholdOff);
-            p.kOn = fromModel.path("k_on").asInt(p.kOn);
-            p.kOff = fromModel.path("k_off").asInt(p.kOff);
-            p.maxGapMs = fromModel.path("max_gap_ms").asLong(p.maxGapMs);
-        }
+        p.apply(fromModel);
+        p.apply(fromSite);
         if (cfg.alertThresholdOn != null) p.thresholdOn = cfg.alertThresholdOn;
         if (cfg.alertThresholdOff != null) p.thresholdOff = cfg.alertThresholdOff;
         if (cfg.alertKOn != null) p.kOn = cfg.alertKOn;
         if (cfg.alertKOff != null) p.kOff = cfg.alertKOff;
         if (cfg.alertMaxGapMs != null) p.maxGapMs = cfg.alertMaxGapMs;
         return p.validate();
+    }
+
+    private void apply(JsonNode n) {
+        if (n == null || !n.isObject()) {
+            return;
+        }
+        thresholdOn = n.path("threshold_on").asDouble(thresholdOn);
+        thresholdOff = n.path("threshold_off").asDouble(thresholdOff);
+        kOn = n.path("k_on").asInt(kOn);
+        kOff = n.path("k_off").asInt(kOff);
+        maxGapMs = n.path("max_gap_ms").asLong(maxGapMs);
     }
 
     @Override

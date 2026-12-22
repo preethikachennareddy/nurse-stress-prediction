@@ -47,6 +47,23 @@ jobs:
         working-directory: flink-stress-data-processor
         run: mvn -B -ntp verify
 
+  deploy:
+    name: Deploy config (terraform validate, public compose override)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: terraform fmt + validate (nothing is applied)
+        working-directory: deploy/terraform
+        run: |
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Public override merges with the stack
+        run: GRAFANA_ADMIN_PASSWORD=ci docker compose -f docker-compose.yml -f deploy/docker-compose.public.yml config -q
+
   integration:
     name: End-to-end (docker compose) + checkpoint recovery
     needs: [python, java]
@@ -56,10 +73,8 @@ jobs:
       MALFORMED_RATE: "0.01"
       LATE_RATE: "0"
       REPLAY_SPEED: "4"
-      # Exercise the alert path deterministically with the placeholder model (see integration_test.py).
-      ALERT_THRESHOLD_ON: "0"
-      ALERT_THRESHOLD_OFF: "0"
-      ALERT_K_ON: "1"
+      # Per-site alert rules that fire with the placeholder model (see integration_test.py).
+      SITES_FILE: sites.ci.json
       WEBHOOK_FAIL_FIRST: "2"
     steps:
       - uses: actions/checkout@v4
@@ -71,11 +86,13 @@ jobs:
         run: docker compose up -d --build
       - name: Integration test
         run: python scripts/integration_test.py
+      - name: Runbook drills (prediction API down, Kafka broker restart)
+        run: python scripts/runbook_drills.py
       - name: Checkpoint recovery test (kill TaskManager mid-stream)
         run: python scripts/checkpoint_recovery_test.py
       - name: Results
         if: always()
-        run: cat reports/e2e_latency.json reports/checkpoint_recovery.json || true
+        run: cat reports/e2e_latency.json reports/runbook_drills.json reports/checkpoint_recovery.json || true
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -83,6 +100,7 @@ jobs:
           name: e2e-reports
           path: |
             reports/e2e_latency.json
+            reports/runbook_drills.json
             reports/checkpoint_recovery.json
           if-no-files-found: ignore
       - name: Logs on failure

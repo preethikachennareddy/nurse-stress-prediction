@@ -1,14 +1,17 @@
 {
-  "checked_at": "2026-12-22T09:31:02+00:00",
+  "checked_at": "2026-12-22T09:44:52+00:00",
   "source": {
-    "kind": "local"
+    "kind": "github-actions",
+    "run_id": 51023591311,
+    "commit": "6c4b85d067c2c9018ad3eeef2c487095df3b5e74",
+    "run_url": "https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51023591311"
   },
   "passed": true,
   "window_seconds": 30,
   "late_window": {
     "site": "ward-a",
     "nurse": "LT",
-    "window_start_ms": 1797932670000,
+    "window_start_ms": 1797933510000,
     "n_events_flink": 40,
     "late_events": 20,
     "n_events_after_backfill": 60,
@@ -16,33 +19,33 @@
     "hr_mean_after": 103.33333333333333,
     "points_for_window": 1
   },
-  "prediction_failed_windows": 8,
-  "prediction_failed_windows_filled": 8,
+  "prediction_failed_windows": 10,
+  "prediction_failed_windows_filled": 10,
   "run1": {
-    "windows_targeted": 9,
+    "windows_targeted": 11,
     "outcome": {
-      "written_missing": 8,
+      "written_missing": 10,
       "written_incomplete": 1
     },
     "not_replayable": {
-      "missing_field": 178,
-      "bad_timestamp": 166,
-      "out_of_range": 209,
-      "corrupt_avro": 177,
+      "missing_field": 187,
+      "bad_timestamp": 174,
+      "out_of_range": 225,
+      "corrupt_avro": 185,
       "unknown_schema": 1
     },
-    "source_records_decoded": 72236,
+    "source_records_decoded": 73212,
     "late_events_read": 20,
-    "dead_letters_read": 739,
+    "dead_letters_read": 782,
     "seconds": 4.4
   },
   "run2": {
-    "windows_targeted": 9,
+    "windows_targeted": 11,
     "outcome": {
-      "unchanged": 9
+      "unchanged": 11
     },
     "windows_written": 0,
-    "seconds": 4.5
+    "seconds": 4.1
   },
   "same_job": true
 }

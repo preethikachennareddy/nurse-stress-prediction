@@ -44,6 +44,14 @@ def stat(title, target, x, y, w=4, h=4, unit="short", decimals=None, ds=PROM, ma
                         "colorMode": "value", "graphMode": "area", "textMode": "auto"}}
 
 
+def name_stat(title, target, x, y, w=6, h=4, description=""):
+    """Stat that shows the series name (a label such as a model version) instead of its value."""
+    panel = stat(title, target, x, y, w=w, h=h, description=description)
+    panel["options"]["textMode"] = "name"
+    panel["options"]["graphMode"] = "none"
+    return panel
+
+
 def ts(title, targets, x, y, w=12, h=8, unit="short", ds=PROM, step=False, min_=None, max_=None,
        thresholds=None, description=""):
     custom = {"lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": True}
@@ -123,6 +131,34 @@ def pipeline_health():
             prom("histogram_quantile(0.5, sum by (le) (rate(stress_predict_latency_seconds_bucket[1m])))", "p50", "A"),
             prom("histogram_quantile(0.95, sum by (le) (rate(stress_predict_latency_seconds_bucket[1m])))", "p95", "B"),
         ], 12, 20, unit="s"),
+
+        # Model lifecycle: what is served, and how a challenger compares on live traffic.
+        name_stat("Champion model", prom('max by (version) (stress_model_info{role="champion"})', "{{version}}"),
+                  0, 28, description="Model answering /v1/predict. Promote with scripts/promote_model.py; "
+                                     "the API reloads it without a restart."),
+        name_stat("Challenger model (shadow)",
+                  prom('max by (version) (stress_model_info{role="challenger"}) or vector(0)', "{{version}}"),
+                  6, 28, description="Scores every window in shadow; its answers are never returned. "
+                                     "0 = no challenger installed."),
+        stat("Champion / challenger agreement (15 min)",
+             prom('sum(increase(stress_shadow_predictions_total{agree="true"}[15m])) / '
+                  'sum(increase(stress_shadow_predictions_total[15m]))'), 12, 28, w=6, unit="percentunit",
+             decimals=1, description="Share of windows where both models predict the same class. No labels "
+                                     "exist online: held-out-nurse metrics per version are in MLflow."),
+        stat("Model reloads refused", prom('sum(stress_model_reloads_total{result=~"rejected_contract|failed"}) '
+                                           'or vector(0)'), 18, 28, w=6,
+             thresholds=[{"color": "text", "value": None}, {"color": "#ec4647", "value": 1}],
+             description="A promoted model with another window size or feature set is refused; the "
+                         "current model keeps serving. GET /v1/models shows why."),
+        ts("Predicted class share: champion vs challenger", [
+            prom('sum by (role, stress_class) (rate(stress_predictions_by_role_total[5m])) / ignoring(stress_class) '
+                 'group_left sum by (role) (rate(stress_predictions_by_role_total[5m]))',
+                 "{{role}} class {{stress_class}}", "A"),
+        ], 0, 32, unit="percentunit", min_=0, max_=1),
+        ts("|P(high) champion - challenger|", [
+            prom("histogram_quantile(0.5, sum by (le) (rate(stress_shadow_p_high_abs_diff_bucket[5m])))", "p50", "A"),
+            prom("histogram_quantile(0.95, sum by (le) (rate(stress_shadow_p_high_abs_diff_bucket[5m])))", "p95", "B"),
+        ], 12, 32, min_=0),
     ]
     return dashboard("pipeline-health", "Pipeline health", p)
 

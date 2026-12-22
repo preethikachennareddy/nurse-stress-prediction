@@ -6,3 +6,7 @@ lightgbm==4.6.0
 torch>=2.2
 matplotlib>=3.8
 kagglehub>=0.3   # only needed if you don't pass --data
+# Experiment tracking + model registry (python -m stress_ml.train --mlflow; scripts/promote_model.py)
+mlflow-skinny==3.19.0
+sqlalchemy==2.1.10   # MLflow's SQLite store
+alembic==1.20.1

@@ -7,7 +7,9 @@ Stress prediction service.
     GET  /sites                    sites: configured in config/sites.json and/or seen in InfluxDB
     GET  /sites/{site}/nurses      nurses with predictions at one site
     GET  /sites/{site}/nurses/{id}/stress   latest stress scores for one nurse at one site
-    GET  /v1/model                 model version, window size, CV metrics
+    GET  /v1/model                 champion model version, window size, CV metrics
+    GET  /v1/models                champion + challenger, live shadow comparison, reload events
+    POST /v1/models/reload         check MODEL_STORE for new models now (also done every MODEL_RELOAD_S)
     GET  /health                   liveness + model loaded
     GET  /metrics                  Prometheus metrics (latency, classes, drift)
 """
@@ -21,13 +23,14 @@ from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import PlainTextResponse
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
 from .drift import DriftMonitor
 from .influx import NURSE_ID_RE, SITE_ID_RE, InfluxClient
 from .sites import load_sites
 from .model import STRESS_LABELS, FeatureError, StressModel
+from .registry import Loaded, ModelStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("api")
@@ -36,6 +39,8 @@ MODEL_DIR = os.getenv("MODEL_DIR", os.path.join(os.path.dirname(__file__), "..",
 INFLUX_URL = os.getenv("INFLUX_URL", "http://influxdb:8086")
 INFLUX_DB = os.getenv("INFLUX_DB", "flink_sink")
 SITES_CONFIG = os.getenv("SITES_CONFIG", os.path.join(os.path.dirname(__file__), "..", "..", "config", "sites.json"))
+MODEL_STORE = os.getenv("MODEL_STORE", os.path.join(os.path.dirname(__file__), "..", "..", "models"))
+MODEL_RELOAD_S = float(os.getenv("MODEL_RELOAD_S", "5"))
 DRIFT_ENABLED = os.getenv("DRIFT_ENABLED", "true").lower() == "true"
 DRIFT_INTERVAL_S = int(os.getenv("DRIFT_INTERVAL_S", "60"))
 DRIFT_WINDOW_MIN = int(os.getenv("DRIFT_WINDOW_MIN", "30"))
@@ -44,6 +49,13 @@ PREDICTIONS = Counter("stress_predictions_total", "Predictions served", ["stress
 REJECTED = Counter("stress_predictions_rejected_total", "Requests rejected", ["reason"])
 LATENCY = Histogram("stress_predict_latency_seconds", "Model scoring latency",
                     buckets=(0.0005, 0.001, 0.002, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25))
+MODEL_INFO = Gauge("stress_model_info", "Model loaded per role (value 1)", ["role", "version", "source"])
+RELOADS = Counter("stress_model_reloads_total", "Model reload attempts", ["role", "result"])
+BY_ROLE = Counter("stress_predictions_by_role_total", "Predicted class per model role", ["role", "stress_class"])
+SHADOW = Counter("stress_shadow_predictions_total", "Windows also scored by the challenger", ["agree"])
+SHADOW_DIFF = Histogram("stress_shadow_p_high_abs_diff", "|P(high) champion - P(high) challenger|",
+                        buckets=(0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0))
+SHADOW_ERRORS = Counter("stress_shadow_errors_total", "Challenger failed to score a window")
 
 
 class PredictRequest(BaseModel):
@@ -82,19 +94,41 @@ class NurseStress(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.model = StressModel.load(MODEL_DIR)
+    monitor = None
+
+    def on_change(role: str, old: Optional[Loaded], new: Optional[Loaded]):
+        if old:
+            try:
+                MODEL_INFO.remove(role, old.model.version, old.source)
+            except KeyError:
+                pass
+        if new:
+            MODEL_INFO.labels(role, new.model.version, new.source).set(1)
+            if role == "champion" and monitor is not None and "reference" in new.model.metadata:
+                monitor.reference = new.model.metadata["reference"]  # drift against the served model
+
+    store = ModelStore(MODEL_DIR, MODEL_STORE)
+    for role in ("champion", "challenger"):
+        loaded = getattr(store, role)
+        if loaded:
+            MODEL_INFO.labels(role, loaded.model.version, loaded.source).set(1)
+    store.on_change = on_change
+    store.on_event = lambda e: RELOADS.labels(e["role"], e["result"]).inc()
+    app.state.store = store
     app.state.influx = InfluxClient(INFLUX_URL, INFLUX_DB)
     app.state.sites = load_sites(SITES_CONFIG)
-    log.info("loaded model %s (window=%ss, %d features)", app.state.model.version,
-             app.state.model.window_seconds, len(app.state.model.feature_names))
-    if app.state.model.metadata.get("synthetic_data"):
+    champion = store.champion.model
+    log.info("loaded model %s from %s (window=%ss, %d features)", champion.version, store.champion.source,
+             champion.window_seconds, len(champion.feature_names))
+    if champion.metadata.get("synthetic_data"):
         log.warning("SERVING A PLACEHOLDER MODEL TRAINED ON SYNTHETIC DATA. "
                     "Run `python -m stress_ml.train --data merged_data.csv` in ml_model/ and rebuild.")
-    monitor = None
-    if DRIFT_ENABLED and "reference" in app.state.model.metadata:
-        monitor = DriftMonitor(app.state.influx, app.state.model.metadata["reference"],
+    if DRIFT_ENABLED and "reference" in champion.metadata:
+        monitor = DriftMonitor(app.state.influx, champion.metadata["reference"],
                                DRIFT_INTERVAL_S, DRIFT_WINDOW_MIN)
         monitor.start()
+    if MODEL_RELOAD_S > 0:
+        store.start(MODEL_RELOAD_S)
     yield
     if monitor:
         monitor.stop()
@@ -105,16 +139,18 @@ app = FastAPI(title="Nurse Stress Prediction API", version="2.0.0", lifespan=lif
 
 @app.get("/health")
 def health(request: Request):
-    m: StressModel = request.app.state.model
+    m: StressModel = request.app.state.store.champion.model
     return {"status": "ok", "model_version": m.version}
 
 
 @app.get("/v1/model")
 def model_info(request: Request):
-    md = request.app.state.model.metadata
+    m: StressModel = request.app.state.store.champion.model
+    md = m.metadata
     out = {k: md[k] for k in ("model_version", "model_type", "window_seconds", "feature_names",
                               "trained_at", "evaluation") if k in md}
-    out["calibration"] = request.app.state.model.calibration.get("method", "none")
+    out["calibration"] = m.calibration.get("method", "none")
+    out["source"] = request.app.state.store.champion.source
     # Alert rule chosen on held-out nurses at training time; Flink reads it at startup
     # (env vars ALERT_* override it). None for models trained before alerts existed.
     out["alerting"] = md.get("alerting")
@@ -123,7 +159,9 @@ def model_info(request: Request):
 
 @app.post("/v1/predict", response_model=PredictResponse)
 def predict(req: PredictRequest, request: Request):
-    m: StressModel = request.app.state.model
+    store: ModelStore = request.app.state.store
+    m: StressModel = store.champion.model       # read once: a reload mid-request can't mix models
+    challenger = store.challenger
     if req.window_seconds != m.window_seconds:
         # Train/serve contract: the model only understands windows of the size it was trained on.
         REJECTED.labels(reason="window_mismatch").inc()
@@ -137,6 +175,9 @@ def predict(req: PredictRequest, request: Request):
     LATENCY.observe(time.perf_counter() - start)
     level = max(probs, key=probs.get)
     PREDICTIONS.labels(stress_class=str(level)).inc()
+    BY_ROLE.labels("champion", str(level)).inc()
+    if challenger is not None:
+        _shadow(store, challenger, req.features, probs)
     return PredictResponse(
         nurse_id=req.nurse_id,
         stress_level=level,
@@ -144,6 +185,32 @@ def predict(req: PredictRequest, request: Request):
         probabilities={STRESS_LABELS[k]: round(v, 6) for k, v in probs.items()},
         model_version=m.version,
     )
+
+
+def _shadow(store: ModelStore, challenger: Loaded, features, champion_probs) -> None:
+    """Score with the challenger for comparison only; never changes the response."""
+    try:
+        cp = challenger.model.predict_proba(features)
+    except Exception:
+        SHADOW_ERRORS.inc()
+        store.shadow.errors += 1
+        return
+    c_level = max(cp, key=cp.get)
+    BY_ROLE.labels("challenger", str(c_level)).inc()
+    SHADOW.labels(agree=str(c_level == max(champion_probs, key=champion_probs.get)).lower()).inc()
+    SHADOW_DIFF.observe(abs(champion_probs[2] - cp[2]))
+    store.shadow.add(champion_probs, cp)
+
+
+@app.get("/v1/models")
+def models(request: Request):
+    return request.app.state.store.describe()
+
+
+@app.post("/v1/models/reload")
+def reload_models(request: Request):
+    changes = request.app.state.store.refresh()
+    return {**request.app.state.store.describe(), "changes": changes}
 
 
 def _to_point(row: dict) -> StressPoint:

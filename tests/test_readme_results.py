@@ -71,7 +71,7 @@ def test_throughput_line_names_the_highest_load_that_kept_up():
 
 def test_renders_every_number_from_the_sources():
     block = urr.render(RESULTS, RECOVERY, LATENCY, baseline=_baseline(adopt=False), benchmark=BENCHMARK,
-                       drills=DRILLS)
+                       drills=DRILLS, lifecycle=LIFECYCLE)
     assert block.startswith(urr.START) and block.endswith(urr.END)
     assert "| Random row split (the original setup, leaks near-duplicate rows) | 0.912 |" in block
     assert "| Held-out nurses | 0.401 |" in block
@@ -91,7 +91,7 @@ def test_renders_every_number_from_the_sources():
 
 def test_missing_sources_give_a_todo_not_numbers():
     block = urr.render(None, None, None)
-    assert block.count("TODO") == 6
+    assert block.count("TODO") == 7
     assert not any(ch.isdigit() for ch in block.split("TODO", 1)[1].split("python -m")[0])
 
 
@@ -195,3 +195,16 @@ def test_recovery_line_names_windows_dead_lettered_by_a_drill():
     block = urr.render(None, {**RECOVERY, "dead_lettered_windows": 8})
     assert "(8 more windows were dead-lettered by an earlier drill and are accounted for)" in block
     assert "dead-lettered" not in urr.render(None, RECOVERY)
+
+
+LIFECYCLE = {"checked_at": "2026-12-22T08:09:54+00:00", "source": {"kind": "local"}, "passed": True,
+             "seconds_promote_to_challenger_loaded": 0.6, "shadow_windows": 10, "shadow_agreement": 1.0,
+             "seconds_promote_to_champion_serving": 3.6, "seconds_rollback_to_serving": 2.1}
+
+
+def test_lifecycle_line_comes_from_the_lifecycle_report():
+    block = urr.render(None, None, lifecycle=LIFECYCLE)
+    assert "**Model lifecycle (passed):**" in block and "shadow-scoring 0.6 s later (10 windows compared" in block
+    assert "agreement 100% between two synthetic placeholders" in block
+    assert "answering in 3.6 s and rolled back in 2.1 s" in block
+    assert "**FAILED**" in urr.render(None, None, lifecycle={**LIFECYCLE, "passed": False})

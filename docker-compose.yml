@@ -126,8 +126,12 @@ services:
       INFLUX_URL: http://influxdb:8086
       INFLUX_DB: flink_sink
       SITES_CONFIG: /config/${SITES_FILE:-sites.json}
+      # Promoted models (scripts/promote_model.py): champion serves, challenger scores in shadow.
+      MODEL_STORE: /models
+      MODEL_RELOAD_S: ${MODEL_RELOAD_S:-5}
     volumes:
       - ./config:/config:ro
+      - ./models:/models:ro
     depends_on:
       influxdb: {condition: service_healthy}
     restart: unless-stopped

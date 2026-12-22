@@ -13,7 +13,7 @@ scripts write; they are not copied here, so they cannot go stale.
 | 3 | [Kafka broker restarted or unreachable](#3-kafka-broker-restarted-or-unreachable) | `scripts/runbook_drills.py kafka-restart` → `reports/runbook_drills.json` |
 | 4 | [Alerts are not reaching the ward](#4-alerts-are-not-reaching-the-ward) | `scripts/integration_test.py` (mock webhook rejects the first posts) |
 | 5 | [Dead letters spike](#5-dead-letters-spike) | classification unit-tested (`EventValidatorTest`, `SensorRecordDeserializerTest`); procedure not drilled |
-| 6 | [Wrong or changed model](#6-wrong-or-changed-model) | contract check unit-tested (`test_api.py`); procedure not drilled |
+| 6 | [Wrong or changed model](#6-wrong-or-changed-model) | `scripts/model_lifecycle_test.py` (promotion, refused contract, rollback) → `reports/model_lifecycle.json` |
 | 7 | [Latency or lag keeps growing](#7-latency-or-lag-keeps-growing) | `scripts/benchmark.py` (on demand) → `docs/benchmarks.md` |
 
 Where to look (local or over the SSH tunnel from `deploy/README.md`):
@@ -156,8 +156,10 @@ Dead letters keep the original bytes (`payload`), so fixed data can be replayed 
 
 ## 6. Wrong or changed model
 
-**You see:** every window goes to `stress-dlq` as `prediction_failed` with
-`HTTP 422 ... model expects Ns windows`, or the API does not start after a model change.
+**You see:** after a promotion, *Pipeline health* → "Predicted class share" jumps, or the
+ward reports alerts that make no sense; or "Model reloads refused" is above 0. After a
+restart with a model of another window size, every window goes to `stress-dlq` as
+`prediction_failed` with `HTTP 422 ... model expects Ns windows`.
 
 **Confirm:**
 ```bash
@@ -165,17 +167,26 @@ curl -s localhost:8000/v1/model | python -m json.tool          # window_seconds,
 docker compose logs --tail 50 stress-prediction-service
 ```
 
-**Do:** the Flink job reads the window size and the alert rule from `/v1/model` **when it
-starts**. After deploying a model with a different window size or rule, restart the job so
-both sides agree:
+**Do:** roll back to the previous registry version; the API swaps it in within 5 s, with
+no restart:
 ```bash
-docker compose restart jobmanager taskmanager
+python scripts/promote_model.py --list                       # which version had the champion alias
+python scripts/promote_model.py --alias champion --version <previous>
+curl -s localhost:8000/v1/models | python -m json.tool       # champion, and the last reload events
+```
+If `/v1/models` shows `rejected_contract` for the new model, nothing changed: the old model
+is still serving. The new one uses another window size or feature set, which the running
+Flink job cannot send. To deploy it deliberately, restart the job and the API together:
+```bash
+docker compose restart stress-prediction-service jobmanager taskmanager
 ```
 This starts a new job from the Kafka offsets committed at the last checkpoint, not from the
 checkpoint itself. Windows that were open, and open-alert state, start over. Expect one
 partial window per nurse, and an alert that was open to reopen if stress is still high.
-To roll back, restore the previous `ml_model/artifacts/` (it is in git) and rebuild the API
-image (`docker compose up -d --build stress-prediction-service`).
+The same restart applies a new model's alert rule: the job reads it at start.
+
+Before promoting, run the new version as `challenger` for a shift and compare it on
+*Pipeline health* (agreement, class shares, |ΔP(high)|).
 
 **Fixed when:** `prediction_failed` stops and `/v1/model` shows the version you expect.
 

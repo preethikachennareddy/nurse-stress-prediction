@@ -17,7 +17,7 @@ def rows(times):
 
 def test_avro_round_trip_with_shared_schema():
     rec = {"X": 1.0, "Y": 2.0, "Z": 60.0, "EDA": 0.5, "HR": 88.0, "TEMP": 33.0, "id": "6D",
-           "datetime": "2020-07-16 14:49:00.031", "site": "ward-a"}
+           "datetime": "2020-07-16 14:49:00.031", "site": "ward-a", "battery_level": 87.5}
     assert decode_avro(encode_avro(rec, SCHEMA), SCHEMA) == rec
 
 
@@ -134,7 +134,10 @@ def test_v2_bytes_are_the_v1_bytes_plus_the_site_field():
     rec = {"X": 1.0, "Y": 2.0, "Z": 60.0, "EDA": 0.5, "HR": 88.0, "TEMP": 33.0, "id": "6D",
            "datetime": "2020-07-16 14:49:00.031"}
     old = encode_avro(rec, v1)
-    new = encode_avro({**rec, "site": None}, SCHEMA)
+    v2 = load_schema(os.path.join(ROOT, "schemas", "history", "sensor_event.v2.avsc"))
+    new = encode_avro({**rec, "site": None}, v2)
     assert new == old + b"\x00"
-    assert [f.name for f in SCHEMA.fields][:-1] == [f.name for f in v1.fields]
-    assert SCHEMA.fields[-1].name == "site" and SCHEMA.fields[-1].has_default
+    assert [f.name for f in v2.fields][:-1] == [f.name for f in v1.fields]
+    assert v2.fields[-1].name == "site" and v2.fields[-1].has_default
+    # v3 appends battery_level the same way (tests/test_schema_registry.py).
+    assert encode_avro({**rec, "site": None, "battery_level": None}, SCHEMA) == new + b"\x00"

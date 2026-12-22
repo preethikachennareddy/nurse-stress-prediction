@@ -151,6 +151,8 @@ docker compose exec kafka kafka-console-consumer --bootstrap-server localhost:90
 | `bad_timestamp` | Gateway sends local time or another format | The format is `yyyy-MM-dd HH:mm:ss.SSS` in UTC |
 | `late_event` | Gateway buffered data and sent it later than watermark + 10 s | Normal in small amounts; if constant, raise `ALLOWED_LATENESS_MS` |
 | `prediction_failed` | See 2 and 6 | |
+| `unknown_schema` | A producer writes with a schema id the registry does not have (another registry, or a schema registered by hand and deleted) | Check the id in `detail` with `curl localhost:8085/schemas/ids/<id>`; point the producer at this registry and register its schema with `register-schemas` |
+| `schema_registry_unavailable` | The registry is down. Ids the job has already seen keep decoding; only new ids fail | `docker compose ps schema-registry`, `docker compose restart schema-registry`; then replay those dead letters (the `payload` is the original message) |
 
 Dead letters keep the original bytes (`payload`), so fixed data can be replayed later.
 

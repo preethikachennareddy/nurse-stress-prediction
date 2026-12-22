@@ -1,0 +1,35 @@
+{
+  "checked_at": "2026-12-22T08:49:06+00:00",
+  "source": {
+    "kind": "github-actions",
+    "run_id": 51013681687,
+    "commit": "2ad4d3e1062d9f989d00a766770ad8a5610cdf25",
+    "run_url": "https://github.com/preethikachennareddy/nurse-stress-prediction/actions/runs/51013681687"
+  },
+  "subject": "stress-topic-value",
+  "registry_versions": [
+    1,
+    2,
+    3
+  ],
+  "compatibility": "BACKWARD",
+  "incompatible_change_refused": true,
+  "refusal_message": "Schema being registered is incompatible with an earlier schema for subject \"stress-topic-value\", details: [{errorType:'READER_FIELD_MISSING_DEFAULT_VALUE', description:'The field 'ward_code' at path '",
+  "producer_schema_by_nurse": {
+    "6D": "v2",
+    "BG": "v3"
+  },
+  "events_decoded_by_writer_schema": {
+    "v3": 11892.0,
+    "v2": 11879.0
+  },
+  "windows_with_battery_min": {
+    "6D": 0,
+    "BG": 12
+  },
+  "unknown_schema_dead_lettered": 1,
+  "truncated_framed_dead_lettered": 1,
+  "job_restarted": false,
+  "passed": true,
+  "note": "battery_level is simulated by the producer (the dataset has no battery readings)."
+}

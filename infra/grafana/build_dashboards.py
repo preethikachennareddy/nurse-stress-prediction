@@ -159,6 +159,15 @@ def pipeline_health():
             prom("histogram_quantile(0.5, sum by (le) (rate(stress_shadow_p_high_abs_diff_bucket[5m])))", "p50", "A"),
             prom("histogram_quantile(0.95, sum by (le) (rate(stress_shadow_p_high_abs_diff_bucket[5m])))", "p95", "B"),
         ], 12, 32, min_=0),
+
+        # Schema evolution: which schema versions producers still write.
+        ts("Events decoded by writer schema (per second)", [
+            prom('sum by (writer_schema) (rate({__name__=~".*stressEventsDecoded", writer_schema!=""}[1m]))',
+                 "{{writer_schema}}", "A"),
+        ], 0, 40, unit="ops",
+            description="Writer schema of each decoded event: vN = registry subject version, unframed = no "
+                        "schema id (producer from before the registry). A version is safe to retire when "
+                        "its line stays at 0."),
     ]
     return dashboard("pipeline-health", "Pipeline health", p)
 

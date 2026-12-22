@@ -11,6 +11,8 @@ public class WindowFeatures {
     /** Values in the order of {@code Features.FEATURE_NAMES}. */
     public double[] values;
     public long maxKafkaTimestampMs;
+    /** Lowest battery in the window, percent; NaN when no event reported one. */
+    public double batteryMin = Double.NaN;
     /** Processing time when the window fired (watermark passed its end). */
     public long firedAtMs;
 

@@ -73,12 +73,45 @@ services:
     entrypoint: ["bash", "/create_topic.sh"]
     restart: "no"
 
+  # Schema Registry: every version of schemas/sensor_event.avsc, subject stress-topic-value,
+  # compatibility BACKWARD. Host port 8085 (8081 is the Flink UI).
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.6.1
+    depends_on:
+      kafka: {condition: service_healthy}
+    ports: ["8085:8081"]
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_HEAP_OPTS: -Xms128m -Xmx256m
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8081/subjects"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  # Registers schema v1..current (oldest first) and sets BACKWARD; refuses an incompatible change.
+  register-schemas:
+    build:
+      context: .
+      dockerfile: data/Dockerfile.producer
+    image: nurse-stress-producer:latest
+    command: ["python", "/app/register_schemas.py"]
+    environment:
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+    depends_on:
+      schema-registry: {condition: service_healthy}
+    restart: "no"
+
   kafka-ui:
     image: provectuslabs/kafka-ui:v0.7.2
     ports: ["8080:8080"]
     environment:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
     depends_on: [kafka]
     restart: unless-stopped
 
@@ -86,8 +119,10 @@ services:
     build:
       context: .
       dockerfile: data/Dockerfile.producer
+    image: nurse-stress-producer:latest
     depends_on:
       create-topics: {condition: service_completed_successfully}
+      register-schemas: {condition: service_completed_successfully}
     volumes:
       - ./data/workers.csv.zip:/data/workers.csv.zip:ro
     environment:
@@ -99,6 +134,9 @@ services:
       MALFORMED_RATE: ${MALFORMED_RATE:-0.001}
       LATE_RATE: ${LATE_RATE:-0.0005}
       MAX_EVENTS: ${MAX_EVENTS:-0}
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      # Schema versions the replay nurses write, round-robin (e.g. 2,3: an old and a new producer).
+      PRODUCER_SCHEMA_VERSIONS: ${PRODUCER_SCHEMA_VERSIONS:-3}
     restart: on-failure
 
   # ---------------------------------------------------------------- Serving + storage
@@ -157,6 +195,7 @@ services:
       ALERT_K_OFF: ${ALERT_K_OFF:-}
       # Per-site settings (alert rule overrides): config/sites.json, read at job start.
       SITES_CONFIG: /opt/flink/sites/${SITES_FILE:-sites.json}
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
     volumes:
       - flink-checkpoints:/opt/flink/checkpoints
       - ./config:/opt/flink/sites:ro
@@ -244,6 +283,7 @@ services:
       - ./dask-fallback/config.yaml:/app/config.yaml:ro
     environment:
       PYTHONUNBUFFERED: "1"
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
     restart: unless-stopped
 
 volumes:

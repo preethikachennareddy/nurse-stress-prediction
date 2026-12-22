@@ -1131,6 +1131,59 @@
           "sort": "desc"
         }
       }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Events decoded by writer schema (per second)",
+      "description": "Writer schema of each decoded event: vN = registry subject version, unframed = no schema id (producer from before the registry). A version is safe to retire when its line stays at 0.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (writer_schema) (rate({__name__=~\".*stressEventsDecoded\", writer_schema!=\"\"}[1m]))",
+          "legendFormat": "{{writer_schema}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     }
   ],
   "templating": {

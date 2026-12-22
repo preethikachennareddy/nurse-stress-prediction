@@ -17,6 +17,13 @@ LATE_RATE           fraction of events held back LATE_DELAY_S seconds so they
 MAX_EVENTS          stop after this many valid events (0 = unlimited). Used by
                     the integration and checkpoint tests.
 PRODUCER_LOOP       restart the recordings when they end (default true).
+SCHEMA_REGISTRY_URL Confluent Schema Registry. Set: messages use the Confluent wire format
+                    (magic byte + schema id) with ids looked up, never registered, under
+                    stress-topic-value (data/register_schemas.py registers them). Empty:
+                    plain Avro with the current schema, as before the registry.
+PRODUCER_SCHEMA_VERSIONS  comma-separated schema versions (e.g. 2,3); virtual nurses are
+                    spread over them round-robin, to show old and new producers side by
+                    side. Default: the current version. Needs SCHEMA_REGISTRY_URL.
 """
 from __future__ import annotations
 
@@ -35,8 +42,10 @@ from io import TextIOWrapper
 import csv
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from replay import (MALFORMED_KINDS, SAMPLE_INTERVAL_S, encode_avro,  # noqa: E402
+from replay import (MALFORMED_KINDS, SAMPLE_INTERVAL_S, battery_level, encode_avro,  # noqa: E402
                     events_from_rows, load_schema, make_malformed, site_for)
+from schema_registry import (CURRENT_VERSION, SUBJECT, SchemaRegistry, frame,  # noqa: E402
+                             schema_path, schema_text)
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 TOPIC = os.getenv("TOPIC", "stress-topic")
@@ -52,6 +61,41 @@ LATE_DELAY_S = float(os.getenv("LATE_DELAY_S", "60"))
 MAX_EVENTS = int(os.getenv("MAX_EVENTS", "0"))
 LOOP = os.getenv("PRODUCER_LOOP", "true").lower() == "true"
 SEED = int(os.getenv("SEED", "7"))
+SCHEMA_REGISTRY_URL = os.getenv("SCHEMA_REGISTRY_URL", "")
+SCHEMA_VERSIONS = [int(v.strip().lstrip("v")) for v in
+                   os.getenv("PRODUCER_SCHEMA_VERSIONS", str(CURRENT_VERSION)).split(",") if v.strip()]
+
+
+class Writers:
+    """Avro schema + registry id per schema version the producer writes."""
+
+    def __init__(self, schema_path_current: str, registry_url: str, versions: list):
+        schemas_dir = os.path.dirname(schema_path_current)
+        self.framed = bool(registry_url)
+        if not self.framed and versions != [CURRENT_VERSION]:
+            raise SystemExit("PRODUCER_SCHEMA_VERSIONS needs SCHEMA_REGISTRY_URL")
+        self.versions = versions
+        self.schemas = {v: load_schema(schema_path(v, schemas_dir)) for v in versions}
+        self.ids = {}
+        if self.framed:
+            reg = SchemaRegistry(registry_url)
+            for v in versions:
+                self.ids[v] = wait_for_id(reg, schema_text(v, schemas_dir), v)
+
+    def encode(self, version: int, payload_fn) -> bytes:
+        payload = payload_fn(self.schemas[version])
+        return frame(self.ids[version], payload) if self.framed else payload
+
+
+def wait_for_id(reg: "SchemaRegistry", schema: str, version: int, retries: int = 90) -> int:
+    last = None
+    for _ in range(retries):
+        try:
+            return reg.lookup(SUBJECT, schema)
+        except Exception as e:  # registry starting, or schemas not registered yet
+            last = e
+            time.sleep(2)
+    raise RuntimeError(f"schema v{version} not registered under {SUBJECT}: {last}")
 
 
 def log(**kv):
@@ -126,7 +170,7 @@ def merged_stream(zf: zipfile.ZipFile, base_offset: float):
 
 def main() -> None:
     rng = random.Random(SEED)
-    schema = load_schema(SCHEMA_PATH)
+    writers = Writers(SCHEMA_PATH, SCHEMA_REGISTRY_URL, SCHEMA_VERSIONS)
     wait_for_kafka(BOOTSTRAP)
     wait_for_topic(TOPIC)
 
@@ -141,7 +185,8 @@ def main() -> None:
     last_offset = 0.0
 
     log(msg="producer started", topic=TOPIC, speed=REPLAY_SPEED, multiplier=LOAD_MULTIPLIER, sites=SITES,
-        malformed_rate=MALFORMED_RATE, late_rate=LATE_RATE, max_events=MAX_EVENTS)
+        malformed_rate=MALFORMED_RATE, late_rate=LATE_RATE, max_events=MAX_EVENTS,
+        schema_registry=bool(SCHEMA_REGISTRY_URL), schema_versions=SCHEMA_VERSIONS, schema_ids=writers.ids)
 
     recording_index = {name.replace(".csv", ""): i for i, name in enumerate(NURSE_FILES)}
     zf = zipfile.ZipFile(ZIP_PATH)
@@ -166,14 +211,17 @@ def main() -> None:
                 nurse_id = ev.nurse_id if LOAD_MULTIPLIER == 1 else f"{ev.nurse_id}-{k:02d}"
                 record = ev.to_record(run_start, nurse_id,
                                       site_for(SITES, recording_index[ev.nurse_id], k, LOAD_MULTIPLIER))
+                record["battery_level"] = battery_level(offset)
+                version = site_for(SCHEMA_VERSIONS, recording_index[ev.nurse_id], k, LOAD_MULTIPLIER)
                 key = nurse_id.encode()
                 roll = rng.random()
                 if roll < MALFORMED_RATE:
                     kind = rng.choice(MALFORMED_KINDS)
-                    producer.send(TOPIC, key, make_malformed(record, schema, kind, rng))
+                    producer.send(TOPIC, key, writers.encode(
+                        version, lambda sc: make_malformed(record, sc, kind, rng)))
                     stats[f"malformed_{kind}"] += 1
                     continue
-                payload = encode_avro(record, schema)
+                payload = writers.encode(version, lambda sc: encode_avro(record, sc))
                 if roll < MALFORMED_RATE + LATE_RATE:
                     heapq.heappush(delayed, (now + LATE_DELAY_S, key, payload))
                     stats["late_held"] += 1

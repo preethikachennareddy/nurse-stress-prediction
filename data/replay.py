@@ -106,6 +106,12 @@ def site_for(sites: list, recording_index: int, copy: int, multiplier: int) -> O
     return sites[(recording_index * multiplier + copy) % len(sites)]
 
 
+def battery_level(offset_s: float) -> float:
+    """Simulated wearable battery (the dataset has none): starts at 100%, drains 10% per hour
+    of event time, never below 5%. Only for the schema-evolution demo (field battery_level)."""
+    return round(max(5.0, 100.0 - offset_s / 360.0), 1)
+
+
 def events_from_rows(rows, nurse_id: str) -> Iterator[Event]:
     """Turn CSV rows into events with compressed offsets. Out-of-order source
     rows (there are 3 in BG.csv) are clamped so offsets never go backwards."""

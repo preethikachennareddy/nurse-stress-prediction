@@ -15,6 +15,8 @@ public class WindowAccumulator {
     public double[] max = filled(Double.NEGATIVE_INFINITY);
     /** Latest Kafka ingest timestamp seen in this window (for end-to-end latency). */
     public long maxKafkaTimestampMs = Long.MIN_VALUE;
+    /** Lowest battery reported in the window (+inf: none reported). */
+    public double batteryMin = Double.POSITIVE_INFINITY;
 
     public WindowAccumulator() {}
 
@@ -34,6 +36,9 @@ public class WindowAccumulator {
             if (v > max[c]) max[c] = v;
         }
         count++;
+        if (!Float.isNaN(e.batteryLevel) && e.batteryLevel < batteryMin) {
+            batteryMin = e.batteryLevel;
+        }
         if (e.kafkaTimestampMs > maxKafkaTimestampMs) {
             maxKafkaTimestampMs = e.kafkaTimestampMs;
         }
@@ -49,6 +54,7 @@ public class WindowAccumulator {
             m.max[c] = Math.max(max[c], other.max[c]);
         }
         m.maxKafkaTimestampMs = Math.max(maxKafkaTimestampMs, other.maxKafkaTimestampMs);
+        m.batteryMin = Math.min(batteryMin, other.batteryMin);
         return m;
     }
 }

@@ -15,6 +15,14 @@ PROMETHEUS = "http://localhost:9090"
 GRAFANA = "http://localhost:3000"
 KAFKA = "localhost:29092"
 WEBHOOK = "http://localhost:8099"
+SCHEMA_REGISTRY = "http://localhost:8085"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "data"))
+
+
+def SensorDecoder(registry_url=SCHEMA_REGISTRY):  # noqa: N802 - kept as the name callers use
+    from schema_registry import SensorDecoder as _D
+    return _D(registry_url, os.path.join(ROOT, "schemas"))
 
 
 def log(msg):

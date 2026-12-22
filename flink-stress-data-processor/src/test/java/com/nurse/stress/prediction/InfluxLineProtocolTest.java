@@ -35,4 +35,31 @@ class InfluxLineProtocolTest {
         assertTrue(line.contains(",model_version=\"lgbm-v1\""), line);
         assertTrue(line.endsWith(" 1700000000000"), line);
     }
+
+    @Test
+    void batteryMinIsWrittenOnlyWhenReported() {
+        WindowFeatures w = new WindowFeatures();
+        w.nurseId = "6D";
+        w.windowStartMs = 1_700_000_000_000L;
+        w.values = new double[Features.FEATURE_NAMES.length];
+        Prediction p = Prediction.success(w, 0, new double[] {0.8, 0.1, 0.1}, "v");
+        assertTrue(!InfluxLineProtocol.format(p, 0L).contains("battery_min"));
+        w.batteryMin = 41.5;
+        assertTrue(InfluxLineProtocol.format(p, 0L).contains(",battery_min=41.5"));
+    }
+
+    @Test
+    void accumulatorKeepsTheLowestBatteryAcrossMerges() {
+        com.nurse.stress.prediction.model.WindowAccumulator a = new com.nurse.stress.prediction.model.WindowAccumulator();
+        com.nurse.stress.prediction.model.WindowAccumulator b = new com.nurse.stress.prediction.model.WindowAccumulator();
+        com.nurse.stress.prediction.model.SensorEvent e = new com.nurse.stress.prediction.model.SensorEvent(
+                "6D", 0L, 1f, 1f, 1f, 1f, 80f, 33f, 0L);
+        a.add(e);                       // no battery reported
+        assertTrue(Double.isInfinite(a.batteryMin));
+        e.batteryLevel = 60f;
+        b.add(e);
+        e.batteryLevel = 55f;
+        b.add(e);
+        org.junit.jupiter.api.Assertions.assertEquals(55.0, a.merge(b).batteryMin, 0.0);
+    }
 }

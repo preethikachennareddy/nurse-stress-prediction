@@ -12,6 +12,8 @@ public class SensorEvent {
     public float eda;
     public float hr;
     public float temp;
+    /** Wearable battery in percent (schema v3); NaN when the writer did not report it. Not a model feature. */
+    public float batteryLevel = Float.NaN;
     /** Kafka record timestamp (when the producer sent it). Used for end-to-end latency. */
     public long kafkaTimestampMs;
 
